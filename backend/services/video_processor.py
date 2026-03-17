@@ -19,6 +19,22 @@ if _ULTRA_ROOT.exists() and str(_ULTRA_ROOT) not in sys.path:
     sys.path.insert(0, str(_ULTRA_ROOT))
 
 
+def resolve_yolo_device(preferred: str) -> str:
+    """Prefer CUDA when available, otherwise fall back to CPU."""
+    try:
+        import torch
+    except Exception:
+        return "cpu"
+
+    if preferred in {"", "auto", None}:
+        return "cuda:0" if torch.cuda.is_available() else "cpu"
+    if preferred == "cpu":
+        return "cpu"
+    if preferred.isdigit() or preferred.startswith("cuda"):
+        return preferred if torch.cuda.is_available() else "cpu"
+    return preferred
+
+
 def process_video_task(
     task_id: int,
     video_path: str,
@@ -40,7 +56,7 @@ def process_video_task(
     # We import FeedingTracker here since child process needs its own copy
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from services.feeding_tracker import FeedingTracker
-    from config import YOLO_CONF, YOLO_IOU, YOLO_IMGSZ
+    from config import YOLO_CONF, YOLO_DEVICE, YOLO_IOU, YOLO_IMGSZ
 
     engine = create_engine(db_url)
     detection_batch = []
@@ -86,6 +102,8 @@ def process_video_task(
         update_progress(0, 0, "processing")
 
         # Load model
+        yolo_device = resolve_yolo_device(YOLO_DEVICE)
+        print(f"🚀 Task {task_id} inference device: {yolo_device}")
         model = YOLO(model_path)
 
         # Open video
@@ -146,6 +164,7 @@ def process_video_task(
                 imgsz=YOLO_IMGSZ,
                 conf=YOLO_CONF,
                 iou=YOLO_IOU,
+                device=yolo_device,
                 verbose=False,
             )
             result = results[0]

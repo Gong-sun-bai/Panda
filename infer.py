@@ -17,10 +17,10 @@ python infer.py --model yolo26n.pt --source ./demo.jpg
 python infer.py --model yolo26n.pt --source ./demo.mp4 --output ./out/demo_pred.mp4
 
 # 文件夹批量推理（包含图片/视频）
-python infer.py --model /home/bai/demo/Panda/runs/yolo26n_exp/weights/best.pt --source ./video --output ./out_video --recursive
+python infer.py --model ./runs/yolo26n_exp/weights/best.pt --source ./video --output ./out_video --recursive
 
 # 实时检测（读取视频并弹窗显示 FPS，按 q 退出）
-python infer.py --model /home/bai/demo/Panda/runs/yolo26n_exp/weights/best.pt --source /home/bai/demo/Panda/video/飞书20260306-204437.mp4 --mode realtime
+python infer.py --model ./runs/yolo26n_exp/weights/best.pt --source ./video/carot_day_out.mp4 --mode realtime
 
 # 摄像头实时检测（source 为摄像头编号）
 python infer.py --model yolo26n.pt --source 0 --mode realtime

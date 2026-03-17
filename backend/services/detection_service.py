@@ -17,7 +17,23 @@ _ULTRA_ROOT = Path(__file__).resolve().parent.parent.parent / "ultralytics"
 if _ULTRA_ROOT.exists() and str(_ULTRA_ROOT) not in sys.path:
     sys.path.insert(0, str(_ULTRA_ROOT))
 
-from config import DEFAULT_MODEL_PATH, YOLO_CONF, YOLO_IOU, YOLO_IMGSZ
+from config import DEFAULT_MODEL_PATH, YOLO_CONF, YOLO_DEVICE, YOLO_IOU, YOLO_IMGSZ
+
+
+def resolve_yolo_device(preferred: str = YOLO_DEVICE) -> str:
+    """Prefer CUDA when available, otherwise fall back to CPU."""
+    try:
+        import torch
+    except Exception:
+        return "cpu"
+
+    if preferred in {"", "auto", None}:
+        return "cuda:0" if torch.cuda.is_available() else "cpu"
+    if preferred == "cpu":
+        return "cpu"
+    if preferred.isdigit() or preferred.startswith("cuda"):
+        return preferred if torch.cuda.is_available() else "cpu"
+    return preferred
 
 
 class DetectionService:
@@ -25,6 +41,7 @@ class DetectionService:
 
     _instance: Optional["DetectionService"] = None
     _model = None
+    _device = None
 
     @classmethod
     def get_instance(cls) -> "DetectionService":
@@ -37,13 +54,19 @@ class DetectionService:
             from ultralytics import YOLO
 
             path = model_path or DEFAULT_MODEL_PATH
+            DetectionService._device = resolve_yolo_device()
             print(f"🔧 Loading YOLO model: {path}")
+            print(f"🚀 YOLO inference device: {DetectionService._device}")
             DetectionService._model = YOLO(path)
             print("✅ YOLO model loaded")
 
     @property
     def model(self):
         return DetectionService._model
+
+    @property
+    def device(self) -> str:
+        return DetectionService._device or "cpu"
 
     @property
     def class_names(self) -> dict:
@@ -70,6 +93,7 @@ class DetectionService:
             imgsz=imgsz or YOLO_IMGSZ,
             conf=conf or YOLO_CONF,
             iou=iou or YOLO_IOU,
+            device=self.device,
             verbose=False,
         )
         result = results[0]

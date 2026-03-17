@@ -17,7 +17,7 @@ RESULT_DIR.mkdir(parents=True, exist_ok=True)
 # ── 数据库 ────────────────────────────────────────────────────────────────────
 DB_HOST = os.getenv("DB_HOST", "127.0.0.1")
 DB_PORT = os.getenv("DB_PORT", "3306")
-DB_USER = os.getenv("DB_USER", "root")
+DB_USER = os.getenv("DB_USER", "panda")
 DB_PASSWORD = os.getenv("DB_PASSWORD", "panda123")
 DB_NAME = os.getenv("DB_NAME", "panda_detection")
 
@@ -28,6 +28,7 @@ DEFAULT_MODEL_PATH = str(PROJECT_ROOT / "runs" / "yolo26n_exp" / "weights" / "be
 YOLO_CONF = 0.25
 YOLO_IOU = 0.7
 YOLO_IMGSZ = 640
+YOLO_DEVICE = os.getenv("YOLO_DEVICE", "auto")
 
 # ── 进食追踪 ──────────────────────────────────────────────────────────────────
 FEEDING_CONFIRM_SECONDS = 3.0  # 连续检测到 3 秒 → 确认进食开始
