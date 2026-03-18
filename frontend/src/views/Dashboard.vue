@@ -101,30 +101,74 @@ function foodTagType(cls) {
 }
 function formatDuration(sec) {
   if (!sec || sec <= 0) return '0秒'
-  const m = Math.floor(sec / 60)
-  const s = Math.round(sec % 60)
-  return m > 0 ? `${m}分${s}秒` : `${s}秒`
+  const hours = Math.floor(sec / 3600)
+  const minutes = Math.floor((sec % 3600) / 60)
+  const seconds = Math.round(sec % 60)
+  const parts = []
+  if (hours > 0) parts.push(`${hours}时`)
+  if (minutes > 0) parts.push(`${minutes}分`)
+  if (seconds > 0 || parts.length === 0) parts.push(`${seconds}秒`)
+  return parts.join('')
 }
 function formatTime(t) {
   if (!t) return '-'
   return new Date(t).toLocaleString('zh-CN', { hour12: false })
 }
 
+function pickChartUnit(maxSeconds) {
+  if (maxSeconds >= 3600) {
+    return { key: 'hour', name: '小时', divisor: 3600 }
+  }
+  if (maxSeconds >= 60) {
+    return { key: 'minute', name: '分钟', divisor: 60 }
+  }
+  return { key: 'second', name: '秒', divisor: 1 }
+}
+
+function convertSeconds(value, unit) {
+  if (!value) return 0
+  const converted = value / unit.divisor
+  return Number((unit.divisor === 1 ? converted : converted.toFixed(1)))
+}
+
+function formatAxisValue(value, unit) {
+  if (unit.divisor === 1) return `${Math.round(value)}`
+  if (Number.isInteger(value)) return `${value}`
+  return value.toFixed(1)
+}
+
 function initCharts() {
+  const maxSeconds = Math.max(...todaySummary.value.map(i => i.total_seconds || 0), 0)
+  const chartUnit = pickChartUnit(maxSeconds)
+
   // Bar chart
   barChart = echarts.init(barChartRef.value)
   barChart.setOption({
-    tooltip: { trigger: 'axis' },
+    tooltip: {
+      trigger: 'axis',
+      formatter(params) {
+        if (!params.length) return ''
+        const item = todaySummary.value[params[0].dataIndex]
+        return `${item ? foodLabel(item.food_class) : params[0].axisValue}<br>${formatDuration(item?.total_seconds || 0)}`
+      },
+    },
     xAxis: {
       type: 'category',
       data: todaySummary.value.map(i => foodLabel(i.food_class)),
       axisLabel: { fontSize: 13 },
     },
-    yAxis: { type: 'value', name: '秒', axisLabel: { fontSize: 12 } },
+    yAxis: {
+      type: 'value',
+      name: chartUnit.name,
+      axisLabel: {
+        fontSize: 12,
+        formatter: (value) => formatAxisValue(value, chartUnit),
+      },
+    },
     series: [{
       type: 'bar',
       data: todaySummary.value.map(i => ({
-        value: Math.round(i.total_seconds),
+        value: convertSeconds(i.total_seconds, chartUnit),
         itemStyle: { color: FOOD_COLORS[i.food_class] || '#409eff', borderRadius: [6, 6, 0, 0] },
       })),
       barWidth: '40%',
@@ -136,11 +180,16 @@ function initCharts() {
   pieChart = echarts.init(pieChartRef.value)
   const pieData = todaySummary.value.map(i => ({
     name: foodLabel(i.food_class),
-    value: Math.round(i.total_seconds),
+    value: Math.round(i.total_seconds || 0),
     itemStyle: { color: FOOD_COLORS[i.food_class] },
   }))
   pieChart.setOption({
-    tooltip: { trigger: 'item', formatter: '{b}: {c}秒 ({d}%)' },
+    tooltip: {
+      trigger: 'item',
+      formatter(params) {
+        return `${params.name}: ${formatDuration(params.value)} (${params.percent}%)`
+      },
+    },
     legend: { bottom: 0, textStyle: { fontSize: 12 } },
     series: [{
       type: 'pie',
@@ -148,7 +197,13 @@ function initCharts() {
       avoidLabelOverlap: true,
       padAngle: 3,
       itemStyle: { borderRadius: 6 },
-      label: { show: true, formatter: '{b}\n{d}%', fontSize: 12 },
+      label: {
+        show: true,
+        formatter(params) {
+          return `${params.name}\n${formatDuration(params.value)}`
+        },
+        fontSize: 12,
+      },
       data: pieData.length > 0 ? pieData : [{ name: '暂无数据', value: 1, itemStyle: { color: '#e4e7ed' } }],
     }],
   })

@@ -99,3 +99,26 @@ python train.py --model yolov8s-worldv2.pt --epochs 10 --name world_test
 - conda run -n yolo 后端导入检查通过，monitor、feeding_tracker、detection_service、video_processor 均可正常加载。
 
   注意：这次修复只会作用于后续重新处理的视频。数据库里已经用旧逻辑生成过的异常进食记录不会自动回算；如果要把现有脏数据一起清掉，直接用你上个需求里加的“恢复初始状态”入口，或删掉旧任务后重新上传。
+
+
+
+"""
+
+Usage:
+
+    # 先创建虚拟摄像头设备（只需执行一次，重启后失效）：
+
+    sudo modprobe -r v4l2loopback
+
+    sudo modprobe v4l2loopback video_nr=1 card_label='Panda Virtual Camera'
+
+    # 再运行本脚本推送视频（可多次执行，参数可调）：
+
+    conda run -n yolo python /home/troy/workspace/Panda/scripts/fake_usb_camera.py /home/troy/workspace/Panda/video/leaves_day_out2.mp4
+
+Prerequisites:
+
+- v4l2loopback has created /dev/video1
+- pyvirtualcam and opencv-python are installed in the Python environment
+
+"""
