@@ -5,6 +5,7 @@ System initialization and reset helpers.
 import shutil
 from pathlib import Path
 
+from sqlalchemy import inspect, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from database import Base, SessionLocal, engine
@@ -24,6 +25,34 @@ def _import_models():
 def create_tables():
     _import_models()
     Base.metadata.create_all(bind=engine)
+    apply_schema_updates()
+
+
+def apply_schema_updates():
+    inspector = inspect(engine)
+    table_names = set(inspector.get_table_names())
+
+    if "feed_supply" in table_names:
+        columns = {column["name"] for column in inspector.get_columns("feed_supply")}
+        with engine.begin() as conn:
+            if "operation_type" not in columns:
+                conn.execute(
+                    text(
+                        "ALTER TABLE feed_supply "
+                        "ADD COLUMN operation_type VARCHAR(20) NOT NULL DEFAULT 'feeding'"
+                    )
+                )
+            conn.execute(
+                text(
+                    "UPDATE feed_supply "
+                    "SET operation_type = CASE "
+                    "WHEN waste_kg > 0 AND quantity_kg <= 0 THEN 'waste' "
+                    "WHEN operation_type = 'feed' THEN 'feeding' "
+                    "WHEN operation_type IS NULL OR operation_type = '' THEN 'feeding' "
+                    "ELSE operation_type "
+                    "END"
+                )
+            )
 
 
 def _clear_directory(directory: Path) -> int:

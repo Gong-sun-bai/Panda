@@ -9,6 +9,7 @@ class FeedSupply(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     supply_date = Column(Date, nullable=False)
     food_class = Column(String(50), nullable=False)
+    operation_type = Column(String(20), nullable=False, default="feeding")
     quantity_kg = Column(Float, nullable=False)
     waste_kg = Column(Float, default=0)
     operator_name = Column(String(100), nullable=True)

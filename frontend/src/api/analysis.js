@@ -8,8 +8,15 @@ export function getHistory(params) {
   return request.get('/analysis/history', { params })
 }
 
-export function getReport(reportType = 'weekly', refDate = null) {
+export function getReport(params = {}) {
   return request.get('/analysis/report', {
-    params: { report_type: reportType, ref_date: refDate },
+    params,
+  })
+}
+
+export function getReportPdf(params = {}) {
+  return request.get('/analysis/report/pdf', {
+    params,
+    responseType: 'blob',
   })
 }

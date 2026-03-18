@@ -1,6 +1,6 @@
 import request from './request'
 
-export function getFeedRecords(params) {
+export function getFeedRecords(params = {}) {
   return request.get('/feed-supply/records', { params })
 }
 export function createFeedRecord(data) {

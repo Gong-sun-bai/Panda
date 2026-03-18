@@ -31,13 +31,13 @@ YOLO_IMGSZ = 640
 YOLO_DEVICE = os.getenv("YOLO_DEVICE", "auto")
 
 # ── 进食追踪 ──────────────────────────────────────────────────────────────────
-FEEDING_HISTORY_SECONDS = 5.0  # 滑窗长度：用最近 5 秒稳定当前进食状态
-FEEDING_START_SECONDS = 2.0  # 至少累计 2 秒观测后才允许进入稳定进食
-FEEDING_START_RATIO = 0.6  # 滑窗内同一食物占比达到 60% → 开始进食
+FEEDING_HISTORY_SECONDS = 5.0  # 滑窗长度：用最近 5 秒稳定当前进食状态，默认5秒
+FEEDING_START_SECONDS = 0.5  # 至少累计 0.5 秒观测后才允许进入稳定进食，默认2秒
+FEEDING_START_RATIO = 0.5  # 滑窗内同一食物占比达到 50% → 开始进食，默认0.6
 FEEDING_SWITCH_RATIO = 0.85  # 滑窗内另一食物占比达到 85% → 切换食物
 FEEDING_STOP_RATIO = 0.9  # 滑窗内无检测占比达到 90% → 结束进食
-FEEDING_MIN_DETECTED_RATIO = 0.25  # 滑窗内至少 25% 帧检测到目标才允许开始进食
-FEEDING_MIN_DURATION = 5.0  # 低于 5 秒的进食记录丢弃
+FEEDING_MIN_DETECTED_RATIO = 0.10  # 滑窗内至少 10% 帧检测到目标才允许开始进食，默认0.25
+FEEDING_MIN_DURATION = 0.5  # 低于 0.5 秒的进食记录丢弃，默认5秒
 
 # ── WebSocket 实时检测 ────────────────────────────────────────────────────────
 WS_TARGET_FPS = 15  # 推送帧率上限
@@ -45,6 +45,16 @@ WS_JPEG_QUALITY = 70  # JPEG 编码质量
 
 # ── 视频处理 ──────────────────────────────────────────────────────────────────
 MAX_VIDEO_WORKERS = 2  # ProcessPoolExecutor 最大工作进程
+
+# ── 预警阈值 ──────────────────────────────────────────────────────────────────
+ALERT_NO_EATING_HOURS = 6  # 预留：连续未进食超过 6 小时
+ALERT_EATING_TOO_SHORT_SECONDS = 300  # 预留：单次进食低于 5 分钟
+ALERT_EATING_TOO_LONG_SECONDS = 7200  # 预留：单次进食超过 2 小时
+ALERT_WASTE_THRESHOLD_KG = 10.0  # 单次废弃量达到 10kg 触发预警
+ALERT_VIDEO_GAP_MINUTES = 30  # 预留：监控缺失超过 30 分钟
+ALERT_STOCK_LOW_REPEAT_HOURS = 12  # 同类库存不足预警去重窗口
+ALERT_WASTE_REPEAT_HOURS = 6  # 同类废弃量过多预警去重窗口
+ALERT_FEEDING_REMINDER_TIMES = ["08:00", "14:00", "20:00"]  # 预留：喂养提醒时间点
 
 # ── 认证 ──────────────────────────────────────────────────────────────────────
 FIXED_USERNAME = "admin"
