@@ -76,7 +76,6 @@ python train.py --model yolov8s-worldv2.pt --epochs 10 --name world_test
 
 ## 过程三
 
-
 • 已继续修复这两个算法问题。
 
   修复

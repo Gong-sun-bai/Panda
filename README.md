@@ -1,330 +1,181 @@
-# 🐼 熊猫食物检测系统 — 部署指南
+# Panda_food_sort_system
 
-## 一、环境要求
+Panda_food_sort_system 是一个面向熊猫饲喂场景的食物分类检测与进食时长统计系统。项目最早从 YOLO 算法实验起步，随后按照 `docs/main_plan.md` 逐步扩展成前后端分离的业务系统，目前主开发线位于 `system_update_troy`，重点放在 Troy 本机部署、功能完善和长期运行稳定性优化上。系统默认仍以标准 `yolo26n` 方案作为检测模型，算法改进历史保留在 `docs/Algorithm_improve/` 目录中。
 
-| 组件 | 版本要求 | 用途 |
-|------|---------|------|
-| Ubuntu | 22.04+ | 操作系统 |
-| Python | 3.10+ | 后端运行 |
-| Anaconda/Miniconda | 最新版 | Python 环境管理 |
-| Node.js | 20.x | 前端构建 |
-| Docker | 20.x+ | 运行 MySQL 容器 |
-| NVIDIA GPU + CUDA | RTX 系列 + CUDA 12.x | YOLO 模型推理加速 |
+## 当前已经实现的能力
 
-## 二、从零部署步骤
+- 账号登录与基础仪表盘。
+- 实时监控检测，支持本地视频与 USB 摄像头输入，摄像头模式下后台检测可持续运行，不受页面关闭影响。
+- 视频上传检测，支持任务进度轮询、结果视频预览和结果摘要展示。
+- 进食历史查询、周报和月报统计，以及 PDF 预览与导出。
+- 进料记录、库存联动、按日期检索和基础预警。
+- 系统初始化与恢复初始状态。
+- 虚拟摄像头测试脚本，可把本地视频循环推到 `/dev/video1` 做实时监控回归测试。
 
-### 2.1 安装基础环境
+## 技术架构
 
-```bash
-# 1. 安装 Anaconda（如果未安装）
-wget https://repo.anaconda.com/archive/Anaconda3-2024.10-1-Linux-x86_64.sh
-bash Anaconda3-2024.10-1-Linux-x86_64.sh
-source ~/.bashrc
+- 算法层：基于 vendored `ultralytics/` 运行 YOLO 系列模型，训练入口是 `train.py`，命令行推理入口是 `infer.py`。
+- 后端：FastAPI + SQLAlchemy + MySQL，按 `routers + services + models` 分层组织，核心逻辑集中在 `backend/services/`。
+- 前端：Vue 3 + Vite + Element Plus，页面在 `frontend/src/views/`，接口封装在 `frontend/src/api/`。
+- 数据层：MySQL 保存视频任务、检测记录、进食会话、进料记录、库存和预警信息。
 
-# 2. 安装 Docker（如果未安装）
-curl -fsSL https://get.docker.com | sh
-sudo usermod -aG docker $USER
-# 重新登录以生效
+## 当前默认模型与算法策略
 
-# 3. 安装 NVIDIA 驱动和 CUDA（如果未安装）
-# 参考 https://developer.nvidia.com/cuda-downloads
+系统默认模型路径是 `runs/yolo26n_exp/weights/best.pt`。算法研发阶段做过 P2 分支、CBAM 注意力和定向调参等尝试，但当前系统版本仍优先使用标准 `yolo26n`，原因是它在复现成本、稳定性和系统落地之间更平衡。实时监控与视频上传检测都会先做 YOLO 原始检测，再由 `backend/services/feeding_tracker.py` 用滑窗稳定进食状态，因此当前展示给用户的“正在吃什么”和“已经吃了多久”并不是单帧结果，而是时间窗口内的稳定判断。
+
+## 目录结构
+
+```text
+Panda/
+├── backend/                      # FastAPI 后端
+│   ├── main.py                   # 应用入口、生命周期、路由挂载
+│   ├── config.py                 # 配置中心
+│   ├── database.py               # SQLAlchemy 引擎与会话
+│   ├── models/                   # ORM 模型
+│   ├── routers/                  # API 路由
+│   └── services/                 # 业务逻辑与算法封装
+├── frontend/                     # Vue 3 前端
+│   └── src/
+│       ├── api/                  # 接口封装
+│       ├── router/               # 路由配置
+│       └── views/                # 页面视图
+├── scripts/                      # 初始化、启动、测试脚本
+├── docs/                         # 设计、版本、部署与调试文档
+├── runs/                         # 训练结果与默认权重
+├── ultralytics/                  # vendored YOLO 框架
+├── yolo_dataset/                 # 数据集配置与索引
+├── train.py                      # 统一训练入口
+└── infer.py                      # 统一推理入口
 ```
 
-### 2.2 创建 Python 环境
+## 快速启动
+
+### 1. 环境准备
+
+建议使用 Python 3.10 和 MySQL 8。本地复现细节可参考 `docs/本地复现记录-2026-03-17.md`。如果要在 Troy 机器上对齐环境，可以参考仓库里的 `environment_yolo.yml`，但注意其中保留了旧机器的 `prefix`，不能直接原样复用。
+
+典型安装方式如下：
 
 ```bash
-# 创建 conda 环境
 conda create -n yolo python=3.10 -y
 conda activate yolo
 
-# 安装 Node.js（通过 conda）
-conda install -c conda-forge nodejs=20 -y
-
-# 安装 PyTorch（根据你的 CUDA 版本选择）
-# CUDA 12.x:
-pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
-
-# 验证
-python -c "import torch; print(f'PyTorch {torch.__version__}, CUDA: {torch.cuda.is_available()}')"
-```
-
-### 2.3 克隆项目并安装依赖
-
-```bash
-# 假设项目已在 /home/bai/demo/Panda 目录
-cd /home/bai/demo/Panda
-
-# 安装 Ultralytics（开发模式）
 cd ultralytics
-pip install -e ".[dev]" -i https://pypi.tuna.tsinghua.edu.cn/simple
+pip install -e ".[dev]"
 cd ..
 
-# 安装后端依赖
-pip install -r backend/requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+pip install -r backend/requirements.txt
 
-# 安装前端依赖
 cd frontend
 npm install
 cd ..
 ```
 
-### 2.4 启动 MySQL
+### 2. 数据库初始化
 
 ```bash
-# 使用 Docker 启动 MySQL 8.0
-docker run -d --name panda-mysql \
-    -e MYSQL_ROOT_PASSWORD=panda123 \
-    -e MYSQL_DATABASE=panda_detection \
-    -p 3306:3306 \
-    --restart unless-stopped \
-    mysql:8.0
-
-# 等待 MySQL 完全启动（约 15 秒）
-sleep 15
-
-# 验证
-docker exec panda-mysql mysql -uroot -ppanda123 -e "SHOW DATABASES"
+conda run -n yolo python scripts/init_db.py
 ```
 
-### 2.5 初始化数据库
+如果要清空当前数据并回到初始状态，可以执行：
 
 ```bash
-conda activate yolo
-python scripts/init_db.py
+conda run -n yolo python scripts/init_db.py --reset --clean-artifacts
 ```
 
-预期输出：
-```
-🐼 初始化数据库...
-✅ 数据表创建完成
-  📦 初始化库存: feeds = 100 kg
-  📦 初始化库存: Bamboo = 100 kg
-  📦 初始化库存: Bamboo_leaves = 100 kg
-  📦 初始化库存: shoot = 100 kg
-✅ 默认数据初始化完成
+默认数据库配置在 `backend/config.py`，可通过环境变量覆盖：
+
+```bash
+export DB_HOST=127.0.0.1
+export DB_PORT=3306
+export DB_USER=panda
+export DB_PASSWORD=panda123
+export DB_NAME=panda_detection
 ```
 
-### 2.6 启动系统
+### 3. 启动系统
 
-**方式一：一键启动**
+一键启动：
+
 ```bash
 bash scripts/start_all.sh
 ```
 
-**方式二：分别启动（推荐开发调试时使用）**
+分开启动：
 
-终端 1 — 后端：
 ```bash
-conda activate yolo
 cd backend
 uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-终端 2 — 前端：
 ```bash
-conda activate yolo
 cd frontend
 npm run dev -- --host 0.0.0.0
 ```
 
-### 2.7 访问系统
+默认访问地址：
 
-| 服务 | 地址 |
-|------|------|
-| 前端页面 | http://localhost:5173 |
-| 后端 API | http://localhost:8000 |
-| API 文档 (Swagger) | http://localhost:8000/docs |
-| API 文档 (ReDoc) | http://localhost:8000/redoc |
+- 前端：`http://localhost:5173`
+- 后端：`http://localhost:8000`
+- Swagger：`http://localhost:8000/docs`
 
-**登录信息：**
+默认登录账号：
+
 - 用户名：`admin`
 - 密码：`panda2026`
 
----
+## 常用命令
 
-## 三、项目目录结构
+训练模型：
 
-```
-Panda/
-├── backend/                          # FastAPI 后端
-│   ├── main.py                       # 入口 + CORS + 生命周期
-│   ├── config.py                     # 配置（DB、模型路径等）
-│   ├── database.py                   # SQLAlchemy 引擎
-│   ├── models/                       # ORM 模型（6 张表）
-│   ├── routers/                      # API 路由（6 个模块）
-│   │   ├── auth.py                   # 登录认证
-│   │   ├── monitor.py                # WebSocket 实时检测
-│   │   ├── video.py                  # 视频上传 + 任务管理
-│   │   ├── analysis.py               # 数据统计分析
-│   │   ├── feed_supply.py            # 进料管理
-│   │   └── alerts.py                 # 预警中心
-│   ├── services/                     # 业务逻辑
-│   │   ├── detection_service.py      # YOLO 模型单例 + 推理
-│   │   ├── feeding_tracker.py        # 进食时长状态机
-│   │   └── video_processor.py        # 子进程视频处理
-│   ├── uploads/                      # 上传的视频文件
-│   ├── results/                      # 处理后的视频文件
-│   └── requirements.txt              # Python 依赖
-├── frontend/                         # Vue 3 前端
-│   ├── src/
-│   │   ├── views/                    # 7 个页面
-│   │   ├── api/                      # API 调用封装
-│   │   ├── router/                   # 路由配置
-│   │   └── ...
-│   └── package.json
-├── scripts/                          # 运维脚本
-│   ├── init_db.py                    # 数据库初始化
-│   ├── start_backend.sh              # 启动后端
-│   ├── start_frontend.sh             # 启动前端
-│   └── start_all.sh                  # 一键启动
-├── runs/                             # 模型权重
-│   └── yolo26n_exp/weights/best.pt   # 默认使用的模型
-├── ultralytics/                      # YOLO 框架源码
-├── yolo_dataset/                     # 数据集
-├── infer.py                          # 命令行推理脚本
-└── train.py                          # 模型训练脚本
-```
-
----
-
-## 四、配置说明
-
-所有配置集中在 `backend/config.py`，关键配置项：
-
-| 配置项 | 默认值 | 说明 |
-|--------|--------|------|
-| `DB_HOST` | `127.0.0.1` | MySQL 地址 |
-| `DB_PORT` | `3306` | MySQL 端口 |
-| `DB_USER` | `root` | MySQL 用户 |
-| `DB_PASSWORD` | `panda123` | MySQL 密码 |
-| `DB_NAME` | `panda_detection` | 数据库名 |
-| `DEFAULT_MODEL_PATH` | `runs/yolo26n_exp/weights/best.pt` | YOLO 模型路径 |
-| `FIXED_USERNAME` | `admin` | 登录用户名 |
-| `FIXED_PASSWORD` | `panda2026` | 登录密码 |
-| `WS_TARGET_FPS` | `15` | WebSocket 推送帧率 |
-| `WS_JPEG_QUALITY` | `70` | 推送图像质量 |
-| `MAX_VIDEO_WORKERS` | `2` | 视频处理并发数 |
-| `FEEDING_CONFIRM_SECONDS` | `3.0` | 进食确认窗口 |
-| `FEEDING_ABSENT_SECONDS` | `3.0` | 进食结束窗口 |
-| `FEEDING_MIN_DURATION` | `5.0` | 最小进食时长 |
-
-所有配置支持环境变量覆盖，例如：
 ```bash
-export DB_PASSWORD=mypassword
-export DB_HOST=192.168.1.100
+python train.py --model yolo26n.pt --epochs 100 --batch 64 --imgsz 640
 ```
 
----
+验证已有权重：
 
-## 五、数据库表结构
-
-系统使用 6 张表：
-
-| 表名 | 用途 |
-|------|------|
-| `video_tasks` | 视频检测任务（上传、进度、状态） |
-| `detection_records` | 检测记录（聚合后的连续检测段） |
-| `feeding_sessions` | 进食汇总（从检测记录聚合的进食事件） |
-| `feed_supply` | 进料记录（投喂食物种类、数量） |
-| `inventory` | 食物库存 |
-| `alerts` | 预警记录 |
-
-表会在后端启动时自动创建（SQLAlchemy `create_all`）。
-
----
-
-## 六、核心功能使用说明
-
-### 6.1 实时监控
-
-1. 进入「实时监控」页面
-2. 选择视频源类型：
-   - **本地视频**：输入视频文件的完整路径，如 `/home/bai/demo/Panda/video/test.mp4`
-   - **USB 摄像头**：选择摄像头编号（默认 `0`）
-3. 点击「开始检测」，系统通过 WebSocket 实时推送：
-   - 标注后的视频画面
-   - 当前帧检测到的食物种类和置信度
-   - 进食状态（未进食 / 确认中 / 正在进食）
-   - 当日进食汇总
-
-### 6.2 视频上传检测
-
-1. 进入「视频检测」页面
-2. 拖拽或点击上传视频文件
-3. 可选填写：补充日期、时段范围
-4. 点击「开始上传检测」
-5. 右侧任务列表显示处理进度（3 秒轮询）
-6. 完成后可点击「查看结果」预览标注后视频
-
-### 6.3 数据分析
-
-- 查看当日/历史进食记录
-- 支持按日期范围和食物种类筛选
-- 支持周报/月报统计图表
-
-### 6.4 进料管理
-
-- 记录每日投喂的食物种类和数量
-- 记录废弃量
-- 查看食物库存
-
-### 6.5 预警中心
-
-- 查看系统产生的预警消息
-- 标记已读
-
----
-
-## 七、常见问题
-
-### Q: 后端启动报 `ModuleNotFoundError: No module named 'ultralytics'`
 ```bash
-cd /home/bai/demo/Panda/ultralytics
-pip install -e "."
+python train.py --mode val --model runs/yolo26n_exp/weights/best.pt
 ```
 
-### Q: MySQL 连接失败
+命令行推理：
+
 ```bash
-# 检查容器状态
-docker ps | grep panda-mysql
-# 如果未运行
-docker start panda-mysql
-# 等待 10 秒后重试
+python infer.py --model runs/yolo26n_exp/weights/best.pt --source ./video
 ```
 
-### Q: 前端页面空白
+虚拟摄像头测试：
+
 ```bash
-# 检查前端是否正常构建
-cd frontend && npm run build
-# 检查 Vite 开发服务器是否运行
-npm run dev
+sudo modprobe v4l2loopback video_nr=1 card_label='Panda Virtual Camera'
+conda run -n yolo python scripts/fake_usb_camera.py /path/to/video.mp4
 ```
 
-### Q: WebSocket 连接失败
-确保后端运行在 8000 端口，且 Vite 代理配置正确。检查 `frontend/vite.config.js` 中的 proxy 配置。
+## 当前系统中的主要页面与模块
 
-### Q: 视频处理任务一直 pending
-检查后端日志是否有 CUDA/GPU 错误。确保 PyTorch 能正常使用 GPU：
-```python
-python -c "import torch; print(torch.cuda.is_available())"
-```
+- `frontend/src/views/Monitor.vue`：实时监控页面，对接 WebSocket 和后台摄像头 worker。
+- `frontend/src/views/VideoUpload.vue`：视频上传、任务列表和结果弹窗。
+- `frontend/src/views/Analysis.vue`：历史统计、图表与 PDF 导出。
+- `frontend/src/views/FeedSupply.vue`：进料记录、库存联动与日期检索。
+- `frontend/src/views/Alerts.vue`：预警查看与处理。
 
----
+对应后端核心服务：
 
-## 八、技术栈总结
+- `backend/services/detection_service.py`：YOLO 单例与单帧检测。
+- `backend/services/feeding_tracker.py`：进食状态与时长滑窗稳定。
+- `backend/services/video_processor.py`：上传视频子进程处理。
+- `backend/services/realtime_monitor_service.py`：后台持续摄像头检测。
+- `backend/services/analysis_service.py`：报表与 PDF 生成。
+- `backend/services/alert_service.py`：库存与废弃量预警。
 
-| 层级 | 技术 |
-|------|------|
-| 前端框架 | Vue 3 + Vite |
-| UI 组件库 | Element Plus |
-| 图表 | ECharts |
-| 状态管理 | Pinia |
-| HTTP 客户端 | Axios |
-| 后端框架 | FastAPI (Python) |
-| 数据库 ORM | SQLAlchemy 2.0 |
-| 数据库 | MySQL 8.0 (Docker) |
-| 实时通信 | WebSocket |
-| 视频处理 | OpenCV |
-| 目标检测 | YOLO (Ultralytics) |
-| 进程管理 | ProcessPoolExecutor |
-| 认证 | JWT (python-jose) |
+## 文档入口
+
+- `docs/main_plan.md`：最初的系统功能设计与目标。
+- `docs/产品更新版本记录.md`：从算法阶段到当前版本的完整开发记录。
+- `docs/本地复现记录-2026-03-17.md`：Troy 本机部署与复现过程。
+- `docs/预警系统阈值维护说明.md`：预警阈值修改入口。
+- `docs/核心代码文件与调试方法.md`：重要代码文件职责和调试建议。
+
+## 当前版本状态
+
+当前主开发线仍属于 `v0.2.0` 阶段，也就是 Troy 本机部署与系统可用性完善阶段。最近几轮工作主要集中在系统初始化、结果视频兼容、进食计时稳定性、PDF 导出、库存与预警联动、后台持续实时检测、虚拟摄像头测试和相关热修上。如果需要快速理解项目演进，优先阅读 `docs/产品更新版本记录.md`；如果需要直接开始排查问题，优先阅读 `docs/核心代码文件与调试方法.md`。
