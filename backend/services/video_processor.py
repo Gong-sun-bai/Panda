@@ -199,6 +199,12 @@ def process_video_task(
 
     # We import FeedingTracker here since child process needs its own copy
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from services.detection_service import (
+        annotate_frame,
+        build_status_text,
+        parse_yolo_detections,
+        select_primary_detection,
+    )
     from services.feeding_tracker import FeedingTracker
     from config import YOLO_CONF, YOLO_DEVICE, YOLO_IOU, YOLO_IMGSZ
 
@@ -319,49 +325,46 @@ def process_video_task(
             )
             result = results[0]
 
-            # Parse detections
-            detections = []
-            boxes = result.boxes
-            if boxes is not None and len(boxes) > 0:
-                names = model.names
-                for i in range(len(boxes)):
-                    cls_id = int(boxes.cls[i].item())
-                    detections.append(
-                        {
-                            "class": names.get(cls_id, str(cls_id)),
-                            "class_id": cls_id,
-                            "confidence": round(float(boxes.conf[i].item()), 4),
-                        }
-                    )
+            # Parse detections and keep only the highest-confidence box
+            detections = parse_yolo_detections(result, model.names)
+            primary_detection = select_primary_detection(detections)
 
             # Frame timestamp
             frame_time = base_time + timedelta(seconds=frame_idx / fps)
 
             # Update tracker
-            tracker.process_frame(frame_idx, detections, frame_time=frame_time)
+            tracker.process_frame(
+                frame_idx,
+                [primary_detection] if primary_detection else [],
+                frame_time=frame_time,
+            )
+            feeding_status = tracker.get_status()
 
             # Buffer detection_records rows (batched DB write)
-            if detections:
+            if primary_detection:
                 frame_end_time = frame_time + timedelta(seconds=1.0 / fps)
                 frame_duration = round(1.0 / fps, 4)
-                for det in detections:
-                    detection_batch.append(
-                        {
-                            "sid": task_id,
-                            "fc": det["class"],
-                            "st": frame_time,
-                            "et": frame_end_time,
-                            "ds": frame_duration,
-                            "ac": float(det["confidence"]),
-                            "fcnt": 1,
-                        }
-                    )
+                detection_batch.append(
+                    {
+                        "sid": task_id,
+                        "fc": primary_detection["class"],
+                        "st": frame_time,
+                        "et": frame_end_time,
+                        "ds": frame_duration,
+                        "ac": float(primary_detection["confidence"]),
+                        "fcnt": 1,
+                    }
+                )
                 if len(detection_batch) >= 1000:
                     flush_detection_batch(detection_batch)
                     detection_batch.clear()
 
             # Write annotated frame
-            annotated = result.plot(line_width=2)
+            annotated = annotate_frame(
+                frame,
+                primary_detection=primary_detection,
+                status_text=build_status_text(feeding_status),
+            )
             writer.write(annotated)
 
             frame_idx += 1

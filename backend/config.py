@@ -31,8 +31,12 @@ YOLO_IMGSZ = 640
 YOLO_DEVICE = os.getenv("YOLO_DEVICE", "auto")
 
 # ── 进食追踪 ──────────────────────────────────────────────────────────────────
-FEEDING_CONFIRM_SECONDS = 3.0  # 连续检测到 3 秒 → 确认进食开始
-FEEDING_ABSENT_SECONDS = 3.0  # 连续未检测到 3 秒 → 确认进食结束
+FEEDING_HISTORY_SECONDS = 5.0  # 滑窗长度：用最近 5 秒稳定当前进食状态
+FEEDING_START_SECONDS = 2.0  # 至少累计 2 秒观测后才允许进入稳定进食
+FEEDING_START_RATIO = 0.6  # 滑窗内同一食物占比达到 60% → 开始进食
+FEEDING_SWITCH_RATIO = 0.85  # 滑窗内另一食物占比达到 85% → 切换食物
+FEEDING_STOP_RATIO = 0.9  # 滑窗内无检测占比达到 90% → 结束进食
+FEEDING_MIN_DETECTED_RATIO = 0.25  # 滑窗内至少 25% 帧检测到目标才允许开始进食
 FEEDING_MIN_DURATION = 5.0  # 低于 5 秒的进食记录丢弃
 
 # ── WebSocket 实时检测 ────────────────────────────────────────────────────────

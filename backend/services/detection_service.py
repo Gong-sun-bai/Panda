@@ -1,13 +1,13 @@
 """
 DetectionService — YOLO model singleton + inference utilities.
 
-The model is loaded once and shared across the FastAPI process.
-For subprocess workers (video tasks), each worker loads its own model.
+The detector is responsible for raw frame inference only.
+Temporal food-state stabilization is handled by FeedingTracker.
 """
 
 import sys
 from pathlib import Path
-from typing import List, Dict, Optional
+from typing import Dict, List, Optional
 
 import cv2
 import numpy as np
@@ -18,6 +18,10 @@ if _ULTRA_ROOT.exists() and str(_ULTRA_ROOT) not in sys.path:
     sys.path.insert(0, str(_ULTRA_ROOT))
 
 from config import DEFAULT_MODEL_PATH, YOLO_CONF, YOLO_DEVICE, YOLO_IOU, YOLO_IMGSZ
+
+BOX_COLOR = (57, 201, 100)
+STATUS_BG = (15, 23, 42)
+STATUS_TEXT = (255, 255, 255)
 
 
 def resolve_yolo_device(preferred: str = YOLO_DEVICE) -> str:
@@ -34,6 +38,93 @@ def resolve_yolo_device(preferred: str = YOLO_DEVICE) -> str:
     if preferred.isdigit() or preferred.startswith("cuda"):
         return preferred if torch.cuda.is_available() else "cpu"
     return preferred
+
+
+def parse_yolo_detections(result, class_names: dict) -> List[Dict]:
+    detections: List[Dict] = []
+    boxes = result.boxes
+    if boxes is None or len(boxes) == 0:
+        return detections
+
+    for i in range(len(boxes)):
+        cls_id = int(boxes.cls[i].item())
+        detections.append(
+            {
+                "class": class_names.get(cls_id, str(cls_id)),
+                "class_id": cls_id,
+                "confidence": round(float(boxes.conf[i].item()), 4),
+                "bbox": [round(float(v), 1) for v in boxes.xyxy[i].tolist()],
+            }
+        )
+
+    return detections
+
+
+def select_primary_detection(detections: List[Dict]) -> Optional[Dict]:
+    if not detections:
+        return None
+    return max(detections, key=lambda item: item["confidence"])
+
+
+def build_status_text(feeding_status: Optional[dict]) -> str:
+    feeding_status = feeding_status or {}
+    current_food = feeding_status.get("current_food")
+    candidate_food = feeding_status.get("candidate_food")
+    state = feeding_status.get("state")
+
+    if state == "EATING" and current_food:
+        return f"eating {current_food}"
+    if state == "CONFIRMING" and candidate_food:
+        return f"tracking {candidate_food}"
+    return "idle"
+
+
+def annotate_frame(
+    frame: np.ndarray,
+    primary_detection: Optional[Dict] = None,
+    status_text: str = "",
+) -> np.ndarray:
+    annotated = frame.copy()
+
+    if primary_detection:
+        x1, y1, x2, y2 = [int(v) for v in primary_detection["bbox"]]
+        cv2.rectangle(annotated, (x1, y1), (x2, y2), BOX_COLOR, 2)
+
+    if status_text:
+        _draw_status_text(annotated, status_text)
+
+    return annotated
+
+
+def _draw_status_text(frame: np.ndarray, text: str):
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    font_scale = 0.85
+    thickness = 2
+    padding_x = 14
+    padding_y = 10
+
+    text_size, baseline = cv2.getTextSize(text, font, font_scale, thickness)
+    text_width, text_height = text_size
+    box_width = text_width + padding_x * 2
+    box_height = text_height + padding_y * 2
+
+    frame_width = frame.shape[1]
+    x1 = max(frame_width - box_width - 24, 12)
+    y1 = 20
+    x2 = x1 + box_width
+    y2 = y1 + box_height
+
+    cv2.rectangle(frame, (x1, y1), (x2, y2), STATUS_BG, -1)
+    cv2.putText(
+        frame,
+        text,
+        (x1 + padding_x, y2 - padding_y - baseline),
+        font,
+        font_scale,
+        STATUS_TEXT,
+        thickness,
+        cv2.LINE_AA,
+    )
 
 
 class DetectionService:
@@ -70,7 +161,6 @@ class DetectionService:
 
     @property
     def class_names(self) -> dict:
-        """Return {class_id: class_name} mapping from the loaded model."""
         return self.model.names
 
     def detect_frame(
@@ -84,9 +174,7 @@ class DetectionService:
         Run detection on a single frame.
 
         Returns:
-            (annotated_frame, detections)
-            detections: list of dict with keys:
-                class, class_id, confidence, bbox [x1, y1, x2, y2]
+            (detections, primary_detection)
         """
         results = self.model.predict(
             source=frame,
@@ -98,25 +186,9 @@ class DetectionService:
         )
         result = results[0]
 
-        # Parse detections
-        detections: List[Dict] = []
-        boxes = result.boxes
-        if boxes is not None and len(boxes) > 0:
-            for i in range(len(boxes)):
-                cls_id = int(boxes.cls[i].item())
-                detections.append(
-                    {
-                        "class": self.class_names.get(cls_id, str(cls_id)),
-                        "class_id": cls_id,
-                        "confidence": round(float(boxes.conf[i].item()), 4),
-                        "bbox": [round(float(v), 1) for v in boxes.xyxy[i].tolist()],
-                    }
-                )
-
-        # Annotated frame
-        annotated = result.plot(line_width=2)
-
-        return annotated, detections
+        detections = parse_yolo_detections(result, self.class_names)
+        primary_detection = select_primary_detection(detections)
+        return detections, primary_detection
 
 
 def load_model_in_subprocess(model_path: str = None):

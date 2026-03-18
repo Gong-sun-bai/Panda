@@ -13,7 +13,11 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query
 from starlette.websockets import WebSocketState
 
 from config import WS_TARGET_FPS, WS_JPEG_QUALITY
-from services.detection_service import DetectionService
+from services.detection_service import (
+    DetectionService,
+    annotate_frame,
+    build_status_text,
+)
 from services.feeding_tracker import FeedingTracker
 
 router = APIRouter()
@@ -149,11 +153,21 @@ async def monitor_websocket(
                     break
 
             # Run detection
-            annotated, detections = detector.detect_frame(frame)
+            detections, primary_detection = detector.detect_frame(frame)
 
-            # Update feeding tracker
+            # Update feeding tracker with the primary detection only
             now = datetime.now()
-            tracker.process_frame(frame_idx, detections, frame_time=now)
+            tracker.process_frame(
+                frame_idx,
+                [primary_detection] if primary_detection else [],
+                frame_time=now,
+            )
+            feeding_status = tracker.get_status()
+            annotated = annotate_frame(
+                frame,
+                primary_detection=primary_detection,
+                status_text=build_status_text(feeding_status),
+            )
 
             # Encode annotated frame to JPEG → base64
             ok_enc, jpeg_buf = cv2.imencode(".jpg", annotated, encode_params)
@@ -169,8 +183,8 @@ async def monitor_websocket(
                 "frame_index": frame_idx,
                 "fps": round(1.0 / max(time.time() - loop_start, 0.001), 1),
                 "image": f"data:image/jpeg;base64,{b64_str}",
-                "detections": detections,
-                "feeding_status": tracker.get_status(),
+                "detections": [primary_detection] if primary_detection else [],
+                "feeding_status": feeding_status,
             }
 
             # Send
