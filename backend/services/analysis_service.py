@@ -12,6 +12,13 @@ from sqlalchemy.orm import Session
 from config import FOOD_LABELS_CN
 from models.feeding import FeedingSession
 
+PDF_FOOD_COLORS = {
+    "feeds": "#409eff",
+    "Bamboo": "#67c23a",
+    "Bamboo_leaves": "#e6a23c",
+    "shoot": "#f56c6c",
+}
+
 
 def parse_date_start(value: Optional[str]) -> Optional[datetime]:
     if not value:
@@ -126,6 +133,10 @@ def build_report_pdf(report_payload: dict) -> bytes:
         from reportlab.lib.pagesizes import A4
         from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
         from reportlab.lib.units import mm
+        from reportlab.graphics.charts.barcharts import VerticalBarChart
+        from reportlab.graphics.charts.legends import Legend
+        from reportlab.graphics.charts.piecharts import Pie
+        from reportlab.graphics.shapes import Drawing, String
         from reportlab.pdfbase import pdfmetrics
         from reportlab.pdfbase.cidfonts import UnicodeCIDFont
         from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
@@ -174,20 +185,45 @@ def build_report_pdf(report_payload: dict) -> bytes:
         Paragraph(f"筛选食物：{food_text}", body_style),
         Paragraph(
             "总进食时长："
-            f"{report_payload['total_seconds']:.1f} 秒　"
+            f"{format_duration_human(report_payload['total_seconds'])}　"
             f"总进食次数：{report_payload['total_sessions']} 次",
             body_style,
         ),
         Spacer(1, 6 * mm),
     ]
 
-    summary_rows = [["食物", "累计时长(秒)", "进食次数"]]
+    elements.append(Paragraph("图表概览", body_style))
+    elements.append(Spacer(1, 2 * mm))
+    elements.append(
+        _build_trend_chart(
+            report_payload,
+            Drawing=Drawing,
+            Legend=Legend,
+            String=String,
+            VerticalBarChart=VerticalBarChart,
+            colors=colors,
+        )
+    )
+    elements.append(Spacer(1, 6 * mm))
+    elements.append(
+        _build_pie_chart(
+            report_payload,
+            Drawing=Drawing,
+            Legend=Legend,
+            Pie=Pie,
+            String=String,
+            colors=colors,
+        )
+    )
+    elements.append(Spacer(1, 8 * mm))
+
+    summary_rows = [["食物", "累计时长", "进食次数"]]
     if report_payload["food_totals"]:
         for item in report_payload["food_totals"]:
             summary_rows.append(
                 [
                     item["food_label"],
-                    f"{item['total_seconds']:.1f}",
+                    format_duration_human(item["total_seconds"]),
                     str(item["count"]),
                 ]
             )
@@ -216,14 +252,14 @@ def build_report_pdf(report_payload: dict) -> bytes:
     elements.append(summary_table)
     elements.append(Spacer(1, 6 * mm))
 
-    detail_rows = [["日期", "食物", "总进食时长(秒)", "进食次数"]]
+    detail_rows = [["日期", "食物", "总进食时长", "进食次数"]]
     if report_payload["data"]:
         for item in report_payload["data"]:
             detail_rows.append(
                 [
                     item["date"],
                     item["food_label"],
-                    f"{item['total_seconds']:.1f}",
+                    format_duration_human(item["total_seconds"]),
                     str(item["count"]),
                 ]
             )
@@ -299,3 +335,215 @@ def resolve_report_range(
     start = base - timedelta(days=base.weekday())
     end = start + timedelta(days=6)
     return start, end
+
+
+def _build_trend_chart(report_payload, Drawing, Legend, String, VerticalBarChart, colors):
+    max_seconds = max((item["total_seconds"] or 0) for item in report_payload["data"]) if report_payload["data"] else 0
+    unit = choose_chart_unit(max_seconds)
+    drawing = Drawing(505, 220)
+    drawing.add(
+        String(
+            0,
+            204,
+            f"进食时长柱状图（{unit['label']}）",
+            fontName="STSong-Light",
+            fontSize=12,
+            fillColor=colors.HexColor("#1F2937"),
+        )
+    )
+
+    if not report_payload["data"]:
+        drawing.add(
+            String(
+                210,
+                110,
+                "暂无趋势数据",
+                fontName="STSong-Light",
+                fontSize=11,
+                fillColor=colors.HexColor("#6B7280"),
+            )
+        )
+        return drawing
+
+    date_map = {}
+    for item in report_payload["data"]:
+        date_map.setdefault(item["date"], {})[item["food_class"]] = item["total_seconds"]
+
+    dates = sorted(date_map.keys())
+    foods = [item["food_class"] for item in report_payload["food_totals"]]
+    if not foods:
+        foods = sorted({item["food_class"] for item in report_payload["data"]})
+
+    chart = VerticalBarChart()
+    chart.x = 42
+    chart.y = 38
+    chart.width = 330
+    chart.height = 130
+    chart.data = [
+        tuple(
+            round(convert_duration_for_unit((date_map[day].get(food) or 0), unit), 1)
+            for day in dates
+        )
+        for food in foods
+    ]
+    chart.categoryAxis.categoryNames = [day[5:] if len(day) >= 10 else day for day in dates]
+    chart.categoryAxis.labels.fontName = "STSong-Light"
+    chart.categoryAxis.labels.fontSize = 7
+    chart.categoryAxis.labels.angle = 20
+    chart.categoryAxis.labels.boxAnchor = "ne"
+    chart.categoryAxis.strokeColor = colors.HexColor("#CBD5E1")
+    chart.valueAxis.labels.fontName = "STSong-Light"
+    chart.valueAxis.labels.fontSize = 8
+    chart.valueAxis.strokeColor = colors.HexColor("#CBD5E1")
+    chart.valueAxis.visibleGrid = True
+    chart.valueAxis.gridStrokeColor = colors.HexColor("#E5E7EB")
+    chart.groupSpacing = 10
+    chart.barSpacing = 2
+
+    max_value = max(
+        (max(series) if series else 0)
+        for series in chart.data
+    )
+    max_value = max(max_value, 1)
+    chart.valueAxis.valueMin = 0
+    chart.valueAxis.valueMax = max_value * 1.2
+    chart.valueAxis.valueStep = max(1, round(chart.valueAxis.valueMax / 4))
+
+    for index, food in enumerate(foods):
+        chart.bars[index].fillColor = colors.HexColor(PDF_FOOD_COLORS.get(food, "#94A3B8"))
+        chart.bars[index].strokeColor = colors.white
+
+    drawing.add(chart)
+
+    legend = Legend()
+    legend.x = 390
+    legend.y = 138
+    legend.dx = 8
+    legend.dy = 8
+    legend.fontName = "STSong-Light"
+    legend.fontSize = 8
+    legend.alignment = "right"
+    legend.columnMaximum = 4
+    legend.colorNamePairs = [
+        (
+            colors.HexColor(PDF_FOOD_COLORS.get(food, "#94A3B8")),
+            FOOD_LABELS_CN.get(food, food),
+        )
+        for food in foods
+    ]
+    drawing.add(legend)
+    return drawing
+
+
+def _build_pie_chart(report_payload, Drawing, Legend, Pie, String, colors):
+    drawing = Drawing(505, 240)
+    drawing.add(
+        String(
+            0,
+            224,
+            "食物占比饼图",
+            fontName="STSong-Light",
+            fontSize=12,
+            fillColor=colors.HexColor("#1F2937"),
+        )
+    )
+
+    food_totals = [
+        item for item in report_payload["food_totals"]
+        if (item.get("total_seconds") or 0) > 0
+    ]
+    if not food_totals:
+        drawing.add(
+            String(
+                210,
+                120,
+                "暂无占比数据",
+                fontName="STSong-Light",
+                fontSize=11,
+                fillColor=colors.HexColor("#6B7280"),
+            )
+        )
+        return drawing
+
+    pie = Pie()
+    pie.x = 38
+    pie.y = 36
+    pie.width = 170
+    pie.height = 170
+    pie.data = [item["total_seconds"] for item in food_totals]
+    pie.labels = ["" for _ in food_totals]
+    pie.sideLabels = False
+    pie.simpleLabels = False
+
+    for index, item in enumerate(food_totals):
+        pie.slices[index].fillColor = colors.HexColor(
+            PDF_FOOD_COLORS.get(item["food_class"], "#94A3B8")
+        )
+        pie.slices[index].strokeColor = colors.white
+        pie.slices[index].strokeWidth = 1
+
+    drawing.add(pie)
+
+    total_seconds = sum(item["total_seconds"] for item in food_totals) or 1
+    legend = Legend()
+    legend.x = 250
+    legend.y = 154
+    legend.dx = 8
+    legend.dy = 8
+    legend.fontName = "STSong-Light"
+    legend.fontSize = 8
+    legend.alignment = "right"
+    legend.columnMaximum = 8
+    legend.colorNamePairs = [
+        (
+            colors.HexColor(PDF_FOOD_COLORS.get(item["food_class"], "#94A3B8")),
+            (
+                f"{item['food_label']}  "
+                f"{format_duration_human(item['total_seconds'])}  "
+                f"{item['total_seconds'] / total_seconds * 100:.1f}%"
+            ),
+        )
+        for item in food_totals
+    ]
+    drawing.add(legend)
+    return drawing
+
+
+def choose_chart_unit(max_seconds: float) -> dict:
+    if max_seconds >= 3600:
+        return {"key": "hour", "label": "小时", "divisor": 3600}
+    if max_seconds >= 60:
+        return {"key": "minute", "label": "分钟", "divisor": 60}
+    return {"key": "second", "label": "秒", "divisor": 1}
+
+
+def convert_duration_for_unit(value: float, unit: dict) -> float:
+    return value / unit["divisor"] if unit["divisor"] else value
+
+
+def format_duration_human(seconds: float) -> str:
+    seconds = round(seconds or 0, 1)
+    if seconds <= 0:
+        return "0秒"
+
+    if seconds >= 3600:
+        hours = int(seconds // 3600)
+        minutes = int((seconds % 3600) // 60)
+        remain_seconds = int(round(seconds % 60))
+        parts = [f"{hours}时"]
+        if minutes > 0:
+            parts.append(f"{minutes}分")
+        if remain_seconds > 0:
+            parts.append(f"{remain_seconds}秒")
+        return "".join(parts)
+
+    if seconds >= 60:
+        minutes = int(seconds // 60)
+        remain_seconds = int(round(seconds % 60))
+        if remain_seconds > 0:
+            return f"{minutes}分{remain_seconds}秒"
+        return f"{minutes}分"
+
+    if float(seconds).is_integer():
+        return f"{int(seconds)}秒"
+    return f"{seconds:.1f}秒"

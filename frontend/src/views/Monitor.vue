@@ -29,6 +29,9 @@
           </el-button>
         </el-form-item>
       </el-form>
+      <div v-if="sourceType === 'camera'" class="camera-tip">
+        说明：摄像头模式下，后台检测会持续运行；切换页面或关闭网页只会断开查看，不会停止后台检测。
+      </div>
     </div>
 
     <!-- Main Content -->
@@ -123,15 +126,16 @@
 </template>
 
 <script setup>
-import { ref, reactive, onBeforeUnmount } from 'vue'
+import { ref, reactive, onBeforeUnmount, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { VideoPlay, VideoPause } from '@element-plus/icons-vue'
+import { getMonitorStatus } from '../api/monitor'
 
 const FOOD_LABELS = { feeds: '饲料', Bamboo: '竹子', Bamboo_leaves: '竹叶', shoot: '竹笋' }
 
 const sourceType = ref('file')
 const videoPath = ref('')
-const cameraId = ref(0)
+const cameraId = ref(1)
 
 const isConnected = ref(false)
 const currentFrame = ref('')
@@ -157,10 +161,11 @@ function formatDuration(sec) {
 
 function handleSourceTypeChange() {
   videoPath.value = ''
-  cameraId.value = 0
+  cameraId.value = sourceType.value === 'camera' ? 1 : 0
 }
 
-function startMonitor() {
+function startMonitor(options = {}) {
+  const { silent = false, reconnecting = false } = options
   const source = sourceType.value === 'file' ? videoPath.value : String(cameraId.value)
   if (!source) {
     ElMessage.warning('请输入视频源')
@@ -174,7 +179,15 @@ function startMonitor() {
 
   ws.onopen = () => {
     isConnected.value = true
-    ElMessage.success('已连接到检测服务')
+    if (!silent) {
+      ElMessage.success(
+        reconnecting
+          ? `已重新连接后台摄像头 ${source} 检测画面`
+          : sourceType.value === 'camera'
+            ? '已连接到后台摄像头检测'
+            : '已连接到检测服务'
+      )
+    }
   }
 
   ws.onmessage = (event) => {
@@ -209,6 +222,7 @@ function startMonitor() {
 function stopMonitor() {
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify({ type: 'control', action: 'stop' }))
+    return
   }
   cleanup()
 }
@@ -221,12 +235,28 @@ function cleanup() {
   isConnected.value = false
 }
 
+async function restoreBackgroundMonitor() {
+  try {
+    const res = await getMonitorStatus()
+    const sources = res.data?.sources || []
+    if (!sources.length || isConnected.value) return
+
+    sourceType.value = 'camera'
+    cameraId.value = Number(sources[0])
+    startMonitor({ reconnecting: true })
+  } catch {
+    // ignore background restore errors
+  }
+}
+
+onMounted(() => { restoreBackgroundMonitor() })
 onBeforeUnmount(() => { cleanup() })
 </script>
 
 <style scoped>
 .control-bar { padding: 12px 20px; }
 .control-form :deep(.el-form-item) { margin-bottom: 0; }
+.camera-tip { margin-top: 10px; color: #909399; font-size: 13px; }
 
 .video-panel { padding: 0; overflow: hidden; }
 .video-container { position: relative; background: #0a0a0a; min-height: 480px; display: flex; align-items: center; justify-content: center; border-radius: var(--panda-radius); overflow: hidden; }

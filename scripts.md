@@ -24,8 +24,6 @@ python train.py --world --model yolov8l-worldv2.pt --epochs 100 --name world_v2l
 
 python train.py --model yolov8s-worldv2.pt --epochs 10 --name world_test
 
-
-
 ## 过程一
 
 • 本地部署已经跑通。当前我已经完成了环境补齐、启动脚本适配和实际联调，核心改动在 backend/config.py、scripts/start_backend.sh、scripts/start_frontend.sh 和 scripts/install_system_deps_sudo.sh。
@@ -39,7 +37,6 @@ python train.py --model yolov8s-worldv2.pt --epochs 10 --name world_test
 - 前端 npm run build 也已成功，只有 Vite 的大包体告警，不影响运行。
 
   现在这套环境默认走本机 MySQL，数据库用户默认改成了 panda / panda123。如果你现在自己重启服务，直接运行：
-
 - bash /home/troy/workspace/Panda/scripts/start_backend.sh
 - bash /home/troy/workspace/Panda/scripts/start_frontend.sh
 
@@ -76,3 +73,30 @@ python train.py --model yolov8s-worldv2.pt --epochs 10 --name world_test
   结论很直接：现在“能跑”是成立的，但“完全没动源码”不成立。
   如果你要，我下一步可以继续帮你做一件事：把这些改动再收敛一轮，尽量压到“只保留最必要改动”，然后给你
   一个适合提交 Git 的最终变更集。
+
+## 过程三
+
+
+• 已继续修复这两个算法问题。
+
+  修复
+
+- 进食计时逻辑已改成“按帧号计时、按视频时间戳落库”，不再在收尾时混入 datetime.now()，核心改动在 feeding_tracker.py。现在用 5 秒滑窗做稳定判定，短时误检和短时漏检不会立刻打断进食状态。
+- 检测与分类状态已拆开：YOLO 只负责出原始检测，进食食物类别由滑窗稳定状态决定。绘制逻辑改在 detection_service.py、video_processor.py、monitor.py。
+- 现在一帧里如果有多个框，只保留最高置信度那个框；框边不再显示类别文字，右上角统一显示稳定状态文本，例如 eating Bamboo / tracking Bamboo / idle。
+- 阈值参数也换成了滑窗方案，放在 config.py：FEEDING_HISTORY_SECONDS、FEEDING_START_RATIO、FEEDING_SWITCH_RATIO、FEEDING_STOP_RATIO 等。
+
+  验证
+
+- python3 -m py_compile backend/config.py backend/services/feeding_tracker.py backend/services/detection_service.py backend/services/video_processor.py backend/routers/monitor.py 通过。
+- 合成序列测试：
+  - 60 秒单一食物输出 60.0s
+  - 中间 2 秒丢失检测仍输出 60.0s
+  - 3 秒误检噪声仍保持单一食物 60.0s
+  - 30 秒竹子 + 30 秒竹笋能稳定切成 30.0s / 30.0s
+- 真实样例视频验证：
+  - video/bamboo_day.mp4 输出 61.0s
+  - video/shoot_day_out.mp4 输出 60.0s
+- conda run -n yolo 后端导入检查通过，monitor、feeding_tracker、detection_service、video_processor 均可正常加载。
+
+  注意：这次修复只会作用于后续重新处理的视频。数据库里已经用旧逻辑生成过的异常进食记录不会自动回算；如果要把现有脏数据一起清掉，直接用你上个需求里加的“恢复初始状态”入口，或删掉旧任务后重新上传。

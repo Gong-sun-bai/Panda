@@ -9,20 +9,16 @@ import time
 from datetime import datetime
 
 import cv2
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query
+from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 from starlette.websockets import WebSocketState
 
-from config import WS_TARGET_FPS, WS_JPEG_QUALITY
-from services.detection_service import (
-    DetectionService,
-    annotate_frame,
-    build_status_text,
-)
+from config import WS_JPEG_QUALITY, WS_TARGET_FPS
+from services.detection_service import DetectionService, annotate_frame, build_status_text
 from services.feeding_tracker import FeedingTracker
+from services.realtime_monitor_service import monitor_manager
 
 router = APIRouter()
 
-# Track active monitor connections
 _active_ws = set()
 
 
@@ -31,75 +27,109 @@ async def monitor_websocket(
     websocket: WebSocket,
     source: str = Query(default="0", description="视频源: 摄像头编号或视频文件路径"),
 ):
-    """
-    WebSocket endpoint for real-time detection.
-
-    Query params:
-        source: "0" (USB camera), or file path like "/path/to/video.mp4"
-
-    Protocol:
-        Server → Client (JSON text):
-        {
-            "type": "frame",
-            "timestamp": "...",
-            "frame_index": 123,
-            "fps": 22.5,
-            "image": "data:image/jpeg;base64,...",
-            "detections": [...],
-            "feeding_status": {...}
-        }
-
-        Client → Server (JSON text):
-        {
-            "type": "control",
-            "action": "pause" | "resume" | "stop"
-        }
-    """
     await websocket.accept()
     _active_ws.add(websocket)
 
-    # Determine video source
-    video_source = int(source) if source.isdigit() else source
+    try:
+        if source.isdigit():
+            await _stream_camera_source(websocket, source)
+        else:
+            await _stream_file_source(websocket, source)
+    finally:
+        _active_ws.discard(websocket)
 
+
+async def _stream_camera_source(websocket: WebSocket, source: str):
+    worker = monitor_manager.ensure_camera_worker(source)
+    if not worker.wait_until_ready(timeout=5):
+        await websocket.send_text(
+            json.dumps({"type": "error", "message": f"摄像头 {source} 启动超时"})
+        )
+        return
+
+    if worker.last_error:
+        monitor_manager.stop_camera_worker(source)
+        await websocket.send_text(
+            json.dumps({"type": "error", "message": worker.last_error})
+        )
+        return
+
+    await websocket.send_text(json.dumps(worker.get_info()))
+    last_version = -1
+
+    try:
+        while True:
+            try:
+                msg = await asyncio.wait_for(websocket.receive_text(), timeout=0.05)
+                ctrl = json.loads(msg)
+                if ctrl.get("type") == "control" and ctrl.get("action") == "stop":
+                    monitor_manager.stop_camera_worker(source)
+                    await websocket.send_text(
+                        json.dumps(
+                            {
+                                "type": "ended",
+                                "message": f"摄像头 {source} 后台检测已停止",
+                            }
+                        )
+                    )
+                    break
+            except asyncio.TimeoutError:
+                pass
+
+            snapshot = worker.get_snapshot()
+            if snapshot and snapshot.get("version") != last_version:
+                last_version = snapshot["version"]
+                if websocket.client_state == WebSocketState.CONNECTED:
+                    await websocket.send_text(json.dumps(snapshot))
+
+            if not worker.running:
+                if worker.last_error:
+                    await websocket.send_text(
+                        json.dumps({"type": "error", "message": worker.last_error})
+                    )
+                elif websocket.client_state == WebSocketState.CONNECTED:
+                    await websocket.send_text(
+                        json.dumps(
+                            {
+                                "type": "ended",
+                                "message": f"摄像头 {source} 检测已结束",
+                            }
+                        )
+                    )
+                break
+    except WebSocketDisconnect:
+        pass
+
+
+async def _stream_file_source(websocket: WebSocket, source: str):
+    video_source = source
     cap = None
     paused = False
     detector = None
 
     try:
-        # Open video source
         cap = cv2.VideoCapture(video_source)
         if not cap.isOpened():
             await websocket.send_text(
-                json.dumps(
-                    {
-                        "type": "error",
-                        "message": f"无法打开视频源: {source}",
-                    }
-                )
+                json.dumps({"type": "error", "message": f"无法打开视频源: {source}"})
             )
             return
 
-        # Get video properties
         video_fps = cap.get(cv2.CAP_PROP_FPS)
         if video_fps <= 1e-3:
             video_fps = 25.0
         total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-        is_live = total_frames <= 0 or source.isdigit()
 
-        # Load detection service (singleton)
         detector = DetectionService.get_instance()
-
-        # Feeding tracker for this session
         tracker = FeedingTracker(fps=video_fps)
 
-        # Send initial info
         await websocket.send_text(
             json.dumps(
                 {
                     "type": "info",
                     "video_fps": video_fps,
-                    "total_frames": total_frames if not is_live else -1,
-                    "is_live": is_live,
+                    "total_frames": total_frames,
+                    "is_live": False,
                     "source": source,
                 }
             )
@@ -112,7 +142,6 @@ async def monitor_websocket(
         while True:
             loop_start = time.time()
 
-            # Check for client messages (non-blocking)
             try:
                 msg = await asyncio.wait_for(websocket.receive_text(), timeout=0.001)
                 ctrl = json.loads(msg)
@@ -120,10 +149,10 @@ async def monitor_websocket(
                     action = ctrl.get("action")
                     if action == "stop":
                         break
-                    elif action == "pause":
+                    if action == "pause":
                         paused = True
                         continue
-                    elif action == "resume":
+                    if action == "resume":
                         paused = False
             except asyncio.TimeoutError:
                 pass
@@ -132,30 +161,21 @@ async def monitor_websocket(
                 await asyncio.sleep(0.05)
                 continue
 
-            # Read frame
             ok, frame = cap.read()
             if not ok:
-                if is_live:
-                    await asyncio.sleep(0.1)
-                    continue
-                else:
-                    # Video ended
-                    tracker.finalize()
-                    await websocket.send_text(
-                        json.dumps(
-                            {
-                                "type": "ended",
-                                "message": "视频播放结束",
-                                "feeding_summary": tracker.get_status(),
-                            }
-                        )
+                tracker.finalize()
+                await websocket.send_text(
+                    json.dumps(
+                        {
+                            "type": "ended",
+                            "message": "视频播放结束",
+                            "feeding_summary": tracker.get_status(),
+                        }
                     )
-                    break
+                )
+                break
 
-            # Run detection
             detections, primary_detection = detector.detect_frame(frame)
-
-            # Update feeding tracker with the primary detection only
             now = datetime.now()
             tracker.process_frame(
                 frame_idx,
@@ -169,14 +189,12 @@ async def monitor_websocket(
                 status_text=build_status_text(feeding_status),
             )
 
-            # Encode annotated frame to JPEG → base64
             ok_enc, jpeg_buf = cv2.imencode(".jpg", annotated, encode_params)
             if not ok_enc:
                 frame_idx += 1
                 continue
             b64_str = base64.b64encode(jpeg_buf.tobytes()).decode("ascii")
 
-            # Build message
             message = {
                 "type": "frame",
                 "timestamp": now.isoformat(),
@@ -187,13 +205,11 @@ async def monitor_websocket(
                 "feeding_status": feeding_status,
             }
 
-            # Send
             if websocket.client_state == WebSocketState.CONNECTED:
                 await websocket.send_text(json.dumps(message))
 
             frame_idx += 1
 
-            # Frame rate throttling
             elapsed = time.time() - loop_start
             sleep_time = target_interval - elapsed
             if sleep_time > 0:
@@ -201,27 +217,23 @@ async def monitor_websocket(
 
     except WebSocketDisconnect:
         pass
-    except Exception as e:
+    except Exception as exc:
         try:
             if websocket.client_state == WebSocketState.CONNECTED:
                 await websocket.send_text(
-                    json.dumps(
-                        {
-                            "type": "error",
-                            "message": str(e),
-                        }
-                    )
+                    json.dumps({"type": "error", "message": str(exc)})
                 )
         except Exception:
             pass
     finally:
         if cap is not None:
             cap.release()
-        _active_ws.discard(websocket)
 
 
 @router.get("/status")
 async def monitor_status():
+    status = monitor_manager.get_status()
     return {
         "active_connections": len(_active_ws),
+        **status,
     }

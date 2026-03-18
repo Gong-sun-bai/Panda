@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config import UPLOAD_DIR, RESULT_DIR, MAX_VIDEO_WORKERS
 from database import init_db
 from routers import auth, monitor, video, analysis, feed_supply, alerts, system
+from services.realtime_monitor_service import monitor_manager
 
 
 @asynccontextmanager
@@ -34,6 +35,7 @@ async def lifespan(app: FastAPI):
     yield
 
     # ── Shutdown ──
+    monitor_manager.shutdown()
     app.state.process_pool.shutdown(wait=False)
     print("🐼 Panda Detection System stopped.")
 

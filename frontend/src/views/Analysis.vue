@@ -180,6 +180,28 @@ function formatTime(value) {
   return new Date(value).toLocaleString('zh-CN', { hour12: false })
 }
 
+function pickChartUnit(maxSeconds) {
+  if (maxSeconds >= 3600) {
+    return { key: 'hour', name: '小时', divisor: 3600 }
+  }
+  if (maxSeconds >= 60) {
+    return { key: 'minute', name: '分钟', divisor: 60 }
+  }
+  return { key: 'second', name: '秒', divisor: 1 }
+}
+
+function convertSeconds(value, unit) {
+  if (!value) return 0
+  const converted = value / unit.divisor
+  return Number((unit.divisor === 1 ? converted : converted.toFixed(1)))
+}
+
+function formatAxisValue(value, unit) {
+  if (unit.divisor === 1) return `${Math.round(value)}`
+  if (Number.isInteger(value)) return `${value}`
+  return value.toFixed(1)
+}
+
 function buildHistoryParams() {
   const params = { page: 1, page_size: 200 }
   if (dateRange.value && dateRange.value.length === 2) {
@@ -246,10 +268,28 @@ function updateCharts() {
 
   const dates = Object.keys(dateMap).sort()
   const foods = Object.keys(FOOD_LABELS)
+  const trendMaxSeconds = Math.max(
+    ...reportData.value.map((item) => item.total_seconds || 0),
+    0
+  )
+  const trendUnit = pickChartUnit(trendMaxSeconds)
 
   trendChart?.setOption(
     {
-      tooltip: { trigger: 'axis' },
+      tooltip: {
+        trigger: 'axis',
+        formatter(params) {
+          if (!params.length) return ''
+          const day = params[0].axisValue
+          const lines = [`<strong>${day}</strong>`]
+          for (const item of params) {
+            const food = foods[item.seriesIndex]
+            const rawSeconds = (dateMap[day] || {})[food] || 0
+            lines.push(`${item.marker}${item.seriesName}: ${formatDuration(rawSeconds)}`)
+          }
+          return lines.join('<br>')
+        },
+      },
       legend: {
         data: foods.map((food) => foodLabel(food)),
         bottom: 0,
@@ -262,8 +302,11 @@ function updateCharts() {
       },
       yAxis: {
         type: 'value',
-        name: '秒',
-        axisLabel: { fontSize: 11 },
+        name: trendUnit.name,
+        axisLabel: {
+          fontSize: 11,
+          formatter: (value) => formatAxisValue(value, trendUnit),
+        },
       },
       grid: { left: 50, right: 20, top: 20, bottom: 50 },
       series: foods.map((food) => ({
@@ -274,7 +317,7 @@ function updateCharts() {
           color: FOOD_COLORS[food],
           borderRadius: [2, 2, 0, 0],
         },
-        data: dates.map((day) => Math.round((dateMap[day] || {})[food] || 0)),
+        data: dates.map((day) => convertSeconds((dateMap[day] || {})[food] || 0, trendUnit)),
       })),
     },
     true
@@ -288,14 +331,25 @@ function updateCharts() {
 
   pieChart?.setOption(
     {
-      tooltip: { trigger: 'item', formatter: '{b}: {c}秒 ({d}%)' },
+      tooltip: {
+        trigger: 'item',
+        formatter(params) {
+          return `${params.name}: ${formatDuration(params.value)} (${params.percent}%)`
+        },
+      },
       series: [
         {
           type: 'pie',
           radius: ['35%', '65%'],
           padAngle: 3,
           itemStyle: { borderRadius: 6 },
-          label: { show: true, formatter: '{b}\n{d}%', fontSize: 12 },
+          label: {
+            show: true,
+            fontSize: 12,
+            formatter(params) {
+              return `${params.name}\n${formatDuration(params.value)}`
+            },
+          },
           data:
             pieData.length > 0
               ? pieData
@@ -362,6 +416,12 @@ function openPrintPreview() {
   }
 
   const reportTitle = reportType.value === 'weekly' ? '周报' : '月报'
+  const trendImage = trendChart
+    ? trendChart.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: '#ffffff' })
+    : ''
+  const pieImage = pieChart
+    ? pieChart.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: '#ffffff' })
+    : ''
   const totalRows = reportMeta.food_totals
     .map(
       (item) => `
@@ -401,6 +461,10 @@ function openPrintPreview() {
           .card { flex: 1; border: 1px solid #dbe3ef; border-radius: 12px; padding: 16px; background: #f8fbff; }
           .card span { display: block; color: #6b7280; font-size: 12px; margin-bottom: 6px; }
           .card strong { font-size: 22px; }
+          .chart-grid { display: grid; grid-template-columns: 1.3fr 1fr; gap: 18px; margin-top: 20px; }
+          .chart-card { border: 1px solid #dbe3ef; border-radius: 12px; padding: 14px; background: #ffffff; }
+          .chart-card h2 { margin: 0 0 10px; font-size: 16px; }
+          .chart-card img { width: 100%; display: block; }
           table { width: 100%; border-collapse: collapse; margin-top: 14px; }
           th, td { border: 1px solid #dbe3ef; padding: 10px 12px; text-align: left; font-size: 13px; }
           th { background: #eef5ff; }
@@ -421,6 +485,22 @@ function openPrintPreview() {
             <strong>${reportMeta.total_sessions}</strong>
           </div>
         </div>
+        ${
+          trendImage || pieImage
+            ? `
+        <div class="chart-grid">
+          <div class="chart-card">
+            <h2>进食时长趋势</h2>
+            ${trendImage ? `<img src="${trendImage}" alt="进食时长趋势图" />` : '<p>暂无图表数据</p>'}
+          </div>
+          <div class="chart-card">
+            <h2>食物占比</h2>
+            ${pieImage ? `<img src="${pieImage}" alt="食物占比饼图" />` : '<p>暂无图表数据</p>'}
+          </div>
+        </div>
+        `
+            : ''
+        }
         <div class="section">
           <h2>食物汇总</h2>
           <table>
