@@ -18,6 +18,150 @@ _ULTRA_ROOT = Path(__file__).resolve().parent.parent.parent / "ultralytics"
 if _ULTRA_ROOT.exists() and str(_ULTRA_ROOT) not in sys.path:
     sys.path.insert(0, str(_ULTRA_ROOT))
 
+RESULT_VIDEO_FORMATS = [
+    {"fourcc": "avc1", "suffix": ".mp4", "mime_type": "video/mp4"},
+    {"fourcc": "VP80", "suffix": ".webm", "mime_type": "video/webm"},
+    {"fourcc": "VP90", "suffix": ".webm", "mime_type": "video/webm"},
+    {"fourcc": "mp4v", "suffix": ".mp4", "mime_type": "video/mp4"},
+]
+WEBM_RESULT_FORMATS = [
+    {"fourcc": "VP80", "suffix": ".webm", "mime_type": "video/webm"},
+    {"fourcc": "VP90", "suffix": ".webm", "mime_type": "video/webm"},
+]
+
+
+def get_result_video_mime_type(video_path: Optional[str]) -> Optional[str]:
+    if not video_path:
+        return None
+
+    suffix = Path(video_path).suffix.lower()
+    return {
+        ".mp4": "video/mp4",
+        ".webm": "video/webm",
+    }.get(suffix, "application/octet-stream")
+
+
+def build_result_video_url(video_path: Optional[str], result_dir: Path) -> Optional[str]:
+    if not video_path:
+        return None
+
+    path = Path(video_path).resolve()
+    try:
+        relative = path.relative_to(result_dir.resolve())
+    except ValueError:
+        return None
+
+    return f"/results/{relative.as_posix()}"
+
+
+def _cleanup_partial_output(path: Path):
+    if path.exists():
+        path.unlink()
+
+
+def create_compatible_writer(
+    output_dir: Path,
+    output_stem: str,
+    fps: float,
+    width: int,
+    height: int,
+    formats=None,
+):
+    formats = formats or RESULT_VIDEO_FORMATS
+
+    for item in formats:
+        output_path = output_dir / f"{output_stem}{item['suffix']}"
+        writer = cv2.VideoWriter(
+            str(output_path),
+            cv2.VideoWriter_fourcc(*item["fourcc"]),
+            fps,
+            (width, height),
+        )
+        if writer.isOpened():
+            return writer, str(output_path), item
+
+        writer.release()
+        _cleanup_partial_output(output_path)
+
+    raise RuntimeError("无法创建兼容浏览器播放的结果视频")
+
+
+def _header_contains(video_path: Path, marker: bytes) -> bool:
+    with open(video_path, "rb") as f:
+        return marker in f.read(512 * 1024)
+
+
+def needs_browser_conversion(video_path: str) -> bool:
+    path = Path(video_path)
+    suffix = path.suffix.lower()
+
+    if suffix == ".webm":
+        return False
+    if suffix != ".mp4":
+        return True
+
+    return _header_contains(path, b"mp4v")
+
+
+def transcode_result_to_webm(video_path: str) -> str:
+    source_path = Path(video_path)
+    if not source_path.exists():
+        raise FileNotFoundError(f"结果视频不存在: {video_path}")
+
+    target_path = source_path.with_suffix(".webm")
+    if target_path.exists() and target_path.stat().st_size > 0:
+        return str(target_path)
+
+    cap = cv2.VideoCapture(str(source_path))
+    if not cap.isOpened():
+        raise RuntimeError(f"无法读取结果视频: {video_path}")
+
+    fps = cap.get(cv2.CAP_PROP_FPS)
+    if fps <= 1e-3:
+        fps = 25.0
+    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+
+    writer = None
+    try:
+        writer, output_path, selected = create_compatible_writer(
+            output_dir=target_path.parent,
+            output_stem=target_path.stem,
+            fps=fps,
+            width=width,
+            height=height,
+            formats=WEBM_RESULT_FORMATS,
+        )
+
+        while True:
+            ok, frame = cap.read()
+            if not ok:
+                break
+            writer.write(frame)
+
+        print(
+            f"♻️ Converted legacy result to browser format: "
+            f"{source_path.name} -> {Path(output_path).name} ({selected['fourcc']})"
+        )
+        return output_path
+    except Exception:
+        _cleanup_partial_output(target_path)
+        raise
+    finally:
+        cap.release()
+        if writer is not None:
+            writer.release()
+
+
+def ensure_browser_playable_result(video_path: Optional[str]) -> Optional[str]:
+    if not video_path:
+        return None
+
+    if not needs_browser_conversion(video_path):
+        return video_path
+
+    return transcode_result_to_webm(video_path)
+
 
 def resolve_yolo_device(preferred: str) -> str:
     """Prefer CUDA when available, otherwise fall back to CPU."""
@@ -130,11 +274,17 @@ def process_video_task(
         # Setup output video
         result_path = Path(result_dir)
         result_path.mkdir(parents=True, exist_ok=True)
-        out_filename = f"task_{task_id}_result.mp4"
-        out_path = str(result_path / out_filename)
-
-        fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-        writer = cv2.VideoWriter(out_path, fourcc, fps, (width, height))
+        writer, out_path, selected_format = create_compatible_writer(
+            output_dir=result_path,
+            output_stem=f"task_{task_id}_result",
+            fps=fps,
+            width=width,
+            height=height,
+        )
+        print(
+            f"🎞️ Task {task_id} result writer: "
+            f"{selected_format['fourcc']} -> {Path(out_path).name}"
+        )
 
         # Feeding tracker
         tracker = FeedingTracker(fps=fps)

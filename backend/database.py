@@ -30,6 +30,7 @@ def get_db():
 
 def init_db():
     """Create all tables if they don't exist."""
-    import models  # noqa: F401 — ensure all models are imported
+    from services.system_service import create_tables, seed_inventory
 
-    Base.metadata.create_all(bind=engine)
+    create_tables()
+    seed_inventory()

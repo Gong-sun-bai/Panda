@@ -20,6 +20,12 @@ export function getTask(taskId) {
   return request.get(`/video/tasks/${taskId}`)
 }
 
+export function getTaskResult(taskId) {
+  return request.get(`/video/tasks/${taskId}/result`, {
+    timeout: 600000,
+  })
+}
+
 export function deleteTask(taskId) {
   return request.delete(`/video/tasks/${taskId}`)
 }

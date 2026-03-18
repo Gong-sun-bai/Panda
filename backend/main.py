@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from config import UPLOAD_DIR, RESULT_DIR, MAX_VIDEO_WORKERS
 from database import init_db
-from routers import auth, monitor, video, analysis, feed_supply, alerts
+from routers import auth, monitor, video, analysis, feed_supply, alerts, system
 
 
 @asynccontextmanager
@@ -65,6 +65,7 @@ app.include_router(video.router, prefix="/api/video", tags=["视频检测"])
 app.include_router(analysis.router, prefix="/api/analysis", tags=["数据分析"])
 app.include_router(feed_supply.router, prefix="/api/feed-supply", tags=["进料管理"])
 app.include_router(alerts.router, prefix="/api/alerts", tags=["预警中心"])
+app.include_router(system.router, prefix="/api/system", tags=["系统维护"])
 
 
 @app.get("/api/health")

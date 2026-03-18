@@ -11,11 +11,24 @@ from fastapi import APIRouter, UploadFile, File, Form, Depends, HTTPException, R
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
+from sqlalchemy import func
 
-from config import UPLOAD_DIR, RESULT_DIR, DEFAULT_MODEL_PATH, DATABASE_URL
+from config import (
+    UPLOAD_DIR,
+    RESULT_DIR,
+    DEFAULT_MODEL_PATH,
+    DATABASE_URL,
+    FOOD_LABELS_CN,
+)
 from database import get_db
+from models.feeding import FeedingSession
 from models.video_task import VideoTask
-from services.video_processor import process_video_task
+from services.video_processor import (
+    build_result_video_url,
+    ensure_browser_playable_result,
+    get_result_video_mime_type,
+    process_video_task,
+)
 
 router = APIRouter()
 
@@ -34,6 +47,8 @@ class TaskOut(BaseModel):
     processed_frames: int
     error_message: Optional[str]
     result_video_path: Optional[str]
+    result_video_url: Optional[str]
+    result_video_mime_type: Optional[str]
     created_at: Optional[datetime]
     finished_at: Optional[datetime]
 
@@ -47,6 +62,73 @@ class TaskStatusOut(BaseModel):
     progress: int
     processed_frames: int
     total_frames: Optional[int]
+
+
+class TaskFoodSummaryItem(BaseModel):
+    food_class: str
+    food_label: str
+    total_seconds: float
+    session_count: int
+    first_start_time: Optional[datetime]
+    last_end_time: Optional[datetime]
+
+
+class TaskResultOut(BaseModel):
+    task_id: int
+    filename: str
+    result_video_url: Optional[str]
+    result_video_mime_type: Optional[str]
+    total_food_types: int
+    total_sessions: int
+    total_seconds: float
+    food_summary: List[TaskFoodSummaryItem]
+
+
+def serialize_task(task: VideoTask):
+    return TaskOut(
+        id=task.id,
+        filename=task.filename,
+        file_size_mb=task.file_size_mb,
+        target_date=task.target_date,
+        time_range_start=task.time_range_start,
+        time_range_end=task.time_range_end,
+        status=task.status,
+        progress=task.progress,
+        total_frames=task.total_frames,
+        processed_frames=task.processed_frames or 0,
+        error_message=task.error_message,
+        result_video_path=task.result_video_path,
+        result_video_url=build_result_video_url(task.result_video_path, RESULT_DIR),
+        result_video_mime_type=get_result_video_mime_type(task.result_video_path),
+        created_at=task.created_at,
+        finished_at=task.finished_at,
+    )
+
+
+def ensure_task_result_media(task: VideoTask, db: Session):
+    if not task.result_video_path:
+        return None, None
+
+    original_path = task.result_video_path
+    try:
+        playable_path = ensure_browser_playable_result(original_path)
+    except FileNotFoundError:
+        return None, None
+    except RuntimeError as exc:
+        raise HTTPException(500, str(exc)) from exc
+
+    if playable_path != original_path:
+        task.result_video_path = playable_path
+        db.add(task)
+        db.commit()
+        db.refresh(task)
+        if os.path.exists(original_path):
+            os.remove(original_path)
+
+    return (
+        build_result_video_url(playable_path, RESULT_DIR),
+        get_result_video_mime_type(playable_path),
+    )
 
 
 # ── Upload endpoint ───────────────────────────────────────────────────────────
@@ -127,7 +209,7 @@ async def upload_video(
         time_range_start,
     )
 
-    return task
+    return serialize_task(task)
 
 
 # ── Task list ─────────────────────────────────────────────────────────────────
@@ -145,7 +227,7 @@ async def list_tasks(
         .limit(page_size)
         .all()
     )
-    return tasks
+    return [serialize_task(task) for task in tasks]
 
 
 # ── Task detail ───────────────────────────────────────────────────────────────
@@ -154,7 +236,7 @@ async def get_task(task_id: int, db: Session = Depends(get_db)):
     task = db.query(VideoTask).filter(VideoTask.id == task_id).first()
     if not task:
         raise HTTPException(404, "任务不存在")
-    return task
+    return serialize_task(task)
 
 
 # ── Lightweight status (for polling) ──────────────────────────────────────────
@@ -180,12 +262,63 @@ async def get_result_video(task_id: int, db: Session = Depends(get_db)):
         raise HTTPException(404, "任务不存在")
     if task.status != "done" or not task.result_video_path:
         raise HTTPException(400, "任务尚未完成或无结果视频")
+    _, mime_type = ensure_task_result_media(task, db)
     if not os.path.exists(task.result_video_path):
         raise HTTPException(404, "结果视频文件不存在")
     return FileResponse(
         task.result_video_path,
-        media_type="video/mp4",
-        filename=f"result_{task.filename}",
+        media_type=mime_type or "application/octet-stream",
+    )
+
+
+@router.get("/tasks/{task_id}/result", response_model=TaskResultOut)
+async def get_task_result(task_id: int, db: Session = Depends(get_db)):
+    task = db.query(VideoTask).filter(VideoTask.id == task_id).first()
+    if not task:
+        raise HTTPException(404, "任务不存在")
+    if task.status != "done" or not task.result_video_path:
+        raise HTTPException(400, "任务尚未完成或无结果视频")
+
+    result_video_url, mime_type = ensure_task_result_media(task, db)
+    if not result_video_url:
+        raise HTTPException(404, "结果视频文件不存在")
+
+    rows = (
+        db.query(
+            FeedingSession.food_class,
+            func.sum(FeedingSession.duration_seconds).label("total_seconds"),
+            func.count(FeedingSession.id).label("session_count"),
+            func.min(FeedingSession.start_time).label("first_start_time"),
+            func.max(FeedingSession.end_time).label("last_end_time"),
+        )
+        .filter(FeedingSession.source_type == "upload")
+        .filter(FeedingSession.source_id == task_id)
+        .group_by(FeedingSession.food_class)
+        .order_by(func.sum(FeedingSession.duration_seconds).desc())
+        .all()
+    )
+
+    summary = [
+        TaskFoodSummaryItem(
+            food_class=row.food_class,
+            food_label=FOOD_LABELS_CN.get(row.food_class, row.food_class),
+            total_seconds=round(row.total_seconds or 0, 1),
+            session_count=row.session_count,
+            first_start_time=row.first_start_time,
+            last_end_time=row.last_end_time,
+        )
+        for row in rows
+    ]
+
+    return TaskResultOut(
+        task_id=task.id,
+        filename=task.filename,
+        result_video_url=result_video_url,
+        result_video_mime_type=mime_type,
+        total_food_types=len(summary),
+        total_sessions=sum(item.session_count for item in summary),
+        total_seconds=round(sum(item.total_seconds for item in summary), 1),
+        food_summary=summary,
     )
 
 

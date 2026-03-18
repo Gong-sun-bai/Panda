@@ -3,39 +3,54 @@
 初始化数据库：创建所有表 + 插入默认库存数据
 """
 
+import argparse
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
 
-from database import engine, Base, SessionLocal
-import models  # noqa
-from models.inventory import Inventory
-from config import FOOD_CLASSES
+from services.system_service import initialize_system
 
 
-def init():
-    print("🐼 初始化数据库...")
-    Base.metadata.create_all(bind=engine)
-    print("✅ 数据表创建完成")
+def parse_args():
+    parser = argparse.ArgumentParser(description="初始化 Panda 项目数据库")
+    parser.add_argument(
+        "--reset",
+        action="store_true",
+        help="删除现有表并恢复到初始状态",
+    )
+    parser.add_argument(
+        "--clean-artifacts",
+        action="store_true",
+        help="同时清空 backend/uploads 和 backend/results 目录",
+    )
+    return parser.parse_args()
 
-    # 插入默认库存
-    db = SessionLocal()
-    try:
-        for food in FOOD_CLASSES:
-            existing = db.query(Inventory).filter(Inventory.food_class == food).first()
-            if not existing:
-                db.add(
-                    Inventory(
-                        food_class=food, current_stock_kg=100, low_threshold_kg=20
-                    )
-                )
-                print(f"  📦 初始化库存: {food} = 100 kg")
-        db.commit()
-        print("✅ 默认数据初始化完成")
-    finally:
-        db.close()
+
+def init(reset=False, clean_artifacts=False):
+    action = "重置数据库并恢复初始状态" if reset else "初始化数据库"
+    print(f"🐼 {action}...")
+
+    result = initialize_system(
+        reset=reset,
+        clean_artifacts=clean_artifacts,
+    )
+
+    if reset:
+        print("✅ 数据表已重建")
+    else:
+        print("✅ 数据表创建完成")
+
+    print(f"✅ 默认库存初始化完成，共写入 {result['inventory_seeded']} 条默认库存")
+
+    if clean_artifacts:
+        print(
+            "✅ 已清理生成文件："
+            f"uploads={result['uploads_removed']} 项，"
+            f"results={result['results_removed']} 项"
+        )
 
 
 if __name__ == "__main__":
-    init()
+    args = parse_args()
+    init(reset=args.reset, clean_artifacts=args.clean_artifacts)

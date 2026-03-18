@@ -47,6 +47,7 @@
             </span>
             <template #dropdown>
               <el-dropdown-menu>
+                <el-dropdown-item command="reset-system">恢复初始状态</el-dropdown-item>
                 <el-dropdown-item command="logout">退出登录</el-dropdown-item>
               </el-dropdown-menu>
             </template>
@@ -64,18 +65,44 @@
       </el-main>
     </el-container>
   </el-container>
+
+  <el-dialog v-model="showResetDialog" title="恢复系统初始状态" width="460px">
+    <el-alert
+      type="warning"
+      show-icon
+      :closable="false"
+      title="该操作会清空系统中的检测任务、进食记录、进料记录与预警数据。"
+    />
+    <div class="reset-dialog-body">
+      <p>初始化后会重新创建数据表，并恢复默认库存配置，适合调试时回到干净环境。</p>
+      <el-checkbox v-model="resetCleanArtifacts">
+        同时清空上传视频和结果视频文件
+      </el-checkbox>
+    </div>
+    <template #footer>
+      <el-button @click="showResetDialog = false">取消</el-button>
+      <el-button type="danger" :loading="resetLoading" @click="handleResetSystem">
+        确认初始化
+      </el-button>
+    </template>
+  </el-dialog>
 </template>
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { getUnreadCount } from '../api/alerts'
+import { resetSystem } from '../api/system'
 
 const route = useRoute()
 const router = useRouter()
 const isCollapse = ref(false)
 const unreadAlerts = ref(0)
 const username = ref(localStorage.getItem('panda_user') || 'admin')
+const showResetDialog = ref(false)
+const resetCleanArtifacts = ref(true)
+const resetLoading = ref(false)
 
 const menuItems = [
   { path: '/dashboard', title: '仪表盘', icon: 'Odometer' },
@@ -92,10 +119,33 @@ const currentTitle = computed(() => {
 })
 
 function handleCommand(cmd) {
+  if (cmd === 'reset-system') {
+    resetCleanArtifacts.value = true
+    showResetDialog.value = true
+    return
+  }
+
   if (cmd === 'logout') {
     localStorage.removeItem('panda_token')
     localStorage.removeItem('panda_user')
     router.push('/login')
+  }
+}
+
+async function handleResetSystem() {
+  resetLoading.value = true
+  try {
+    const res = await resetSystem({
+      clean_artifacts: resetCleanArtifacts.value,
+    })
+    showResetDialog.value = false
+    ElMessage.success(res.data.message || '系统已恢复初始状态')
+    await router.replace('/dashboard')
+    window.location.reload()
+  } catch (err) {
+    ElMessage.error(err.response?.data?.detail || '初始化失败')
+  } finally {
+    resetLoading.value = false
   }
 }
 
@@ -213,5 +263,13 @@ onMounted(() => {
   padding: 20px;
   background: var(--panda-bg);
   overflow-y: auto;
+}
+.reset-dialog-body {
+  margin-top: 16px;
+  color: #606266;
+  line-height: 1.7;
+}
+.reset-dialog-body p {
+  margin: 0 0 14px;
 }
 </style>
