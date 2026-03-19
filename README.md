@@ -1,6 +1,6 @@
-# Panda_food_sort_system(v0.2.0)
+# Panda_food_sort_system(v0.3.0)
 
-Panda_food_sort_system 是一个面向熊猫饲喂场景的食物分类检测与进食时长统计系统。项目最早从 YOLO 算法实验起步，随后按照 `docs/main_plan.md` 逐步扩展成前后端分离的业务系统，目前主开发线位于 `system_update_troy`，重点放在 Troy 本机部署、功能完善和长期运行稳定性优化上。系统默认仍以标准 `yolo26n` 方案作为检测模型，算法改进历史保留在 `docs/Algorithm_improve/` 目录中。
+Panda_food_sort_system 是一个面向熊猫饲喂场景的食物分类检测与进食时长统计系统。项目最早从 YOLO 算法实验起步，随后按照 `docs/main_plan.md` 逐步扩展成前后端分离的业务系统，目前主开发线位于 system_export，重点放在导出可复用镜像和长期运行稳定性优化上。系统默认仍以标准 `yolo26n` 方案作为检测模型，算法改进历史保留在 `docs/Algorithm_improve/` 目录中。
 
 ## 当前已经实现的能力
 
