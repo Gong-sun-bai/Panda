@@ -20,7 +20,7 @@ Usage:
 
     # 文件夹随机轮播，给部分视频指定更高概率
     conda run -n yolo python scripts/fake_usb_camera.py ./video --playlist-mode random \
-      --weights "bamboo_day.mp4=60,shoot_day_out.mp4=25"
+      --weights "sit1.mp4=30,sit2.mp4=30,sit3.mp4=30" 
 """
 
 import argparse
