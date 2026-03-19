@@ -17,7 +17,14 @@ _ULTRA_ROOT = Path(__file__).resolve().parent.parent.parent / "ultralytics"
 if _ULTRA_ROOT.exists() and str(_ULTRA_ROOT) not in sys.path:
     sys.path.insert(0, str(_ULTRA_ROOT))
 
-from config import DEFAULT_MODEL_PATH, YOLO_CONF, YOLO_DEVICE, YOLO_IOU, YOLO_IMGSZ
+from config import (
+    ALLOW_CPU_FALLBACK,
+    DEFAULT_MODEL_PATH,
+    YOLO_CONF,
+    YOLO_DEVICE,
+    YOLO_IOU,
+    YOLO_IMGSZ,
+)
 
 BOX_COLOR = (57, 201, 100)
 STATUS_BG = (15, 23, 42)
@@ -38,6 +45,68 @@ def resolve_yolo_device(preferred: str = YOLO_DEVICE) -> str:
     if preferred.isdigit() or preferred.startswith("cuda"):
         return preferred if torch.cuda.is_available() else "cpu"
     return preferred
+
+
+def is_cuda_device(device: Optional[str]) -> bool:
+    device = str(device or "").strip().lower()
+    return bool(device) and (device.isdigit() or device.startswith("cuda"))
+
+
+def should_retry_on_cpu(exc: Exception, device: Optional[str]) -> bool:
+    if not is_cuda_device(device):
+        return False
+
+    message = str(exc).lower()
+    cuda_markers = (
+        "cuda",
+        "cudnn",
+        "nvidia",
+        "nvml",
+        "driver",
+        "invalid device ordinal",
+        "not compiled with cuda",
+        "no kernel image",
+    )
+    return any(marker in message for marker in cuda_markers)
+
+
+def predict_with_fallback(
+    model,
+    source,
+    device: Optional[str],
+    conf: Optional[float] = None,
+    iou: Optional[float] = None,
+    imgsz: Optional[int] = None,
+):
+    active_device = device or "cpu"
+
+    try:
+        results = model.predict(
+            source=source,
+            imgsz=imgsz or YOLO_IMGSZ,
+            conf=conf or YOLO_CONF,
+            iou=iou or YOLO_IOU,
+            device=active_device,
+            verbose=False,
+        )
+        return results, active_device
+    except Exception as exc:
+        if not ALLOW_CPU_FALLBACK or not should_retry_on_cpu(exc, active_device):
+            raise
+
+        print(
+            "⚠️ CUDA 推理失败，自动回落到 CPU："
+            f"{active_device} -> cpu，原因: {exc}"
+        )
+        results = model.predict(
+            source=source,
+            imgsz=imgsz or YOLO_IMGSZ,
+            conf=conf or YOLO_CONF,
+            iou=iou or YOLO_IOU,
+            device="cpu",
+            verbose=False,
+        )
+        return results, "cpu"
 
 
 def parse_yolo_detections(result, class_names: dict) -> List[Dict]:
@@ -176,14 +245,17 @@ class DetectionService:
         Returns:
             (detections, primary_detection)
         """
-        results = self.model.predict(
-            source=frame,
-            imgsz=imgsz or YOLO_IMGSZ,
-            conf=conf or YOLO_CONF,
-            iou=iou or YOLO_IOU,
+        results, active_device = predict_with_fallback(
+            self.model,
+            frame,
             device=self.device,
-            verbose=False,
+            conf=conf,
+            iou=iou,
+            imgsz=imgsz,
         )
+        if active_device != self.device:
+            DetectionService._device = active_device
+
         result = results[0]
 
         detections = parse_yolo_detections(result, self.class_names)

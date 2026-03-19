@@ -1,0 +1,11 @@
+*
+
+!.dockerignore
+!backend/
+!backend/requirements.txt
+!docker/
+!docker/**
+!runs/
+!runs/**
+!video/
+!video/**

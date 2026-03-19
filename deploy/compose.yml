@@ -1,0 +1,70 @@
+services:
+  app:
+    image: ${PANDA_RUNTIME_IMAGE}
+    container_name: panda-app
+    restart: unless-stopped
+    init: true
+    working_dir: /workspace/Panda
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      APP_VERSION: ${APP_VERSION:-0.3.0}
+      BACKEND_PORT: 8000
+      DB_HOST: mysql
+      DB_PORT: ${DB_PORT:-3306}
+      DB_NAME: ${DB_NAME:-panda_detection}
+      DB_USER: ${DB_USER:-panda}
+      DB_PASSWORD: ${DB_PASSWORD:-panda123}
+      YOLO_DEVICE: ${YOLO_DEVICE:-auto}
+      ALLOW_CPU_FALLBACK: ${ALLOW_CPU_FALLBACK:-1}
+      REQUIRE_GPU: ${REQUIRE_GPU:-0}
+      PANDA_RUNTIME_MODE: ${PANDA_RUNTIME_MODE:-cpu}
+      PANDA_BUILD_FRONTEND_ON_START: ${PANDA_BUILD_FRONTEND_ON_START:-1}
+      PANDA_FORCE_FRONTEND_BUILD: ${PANDA_FORCE_FRONTEND_BUILD:-0}
+      PANDA_NPM_REGISTRY: ${PANDA_NPM_REGISTRY:-https://registry.npmmirror.com}
+      PANDA_ASSET_VIDEO_DIR: /opt/panda-assets/video
+      PANDA_ASSET_RUNS_DIR: /opt/panda-assets/runs
+      PANDA_DEFAULT_MODEL_PATH: /opt/panda-assets/runs/yolo26n_exp/weights/best.pt
+    ports:
+      - "${PANDA_APP_PORT:-8000}:8000"
+    volumes:
+      - ..:/workspace/Panda
+      - panda_frontend_node_modules:/workspace/Panda/frontend/node_modules
+      - panda_backend_uploads:/workspace/Panda/backend/uploads
+      - panda_backend_results:/workspace/Panda/backend/results
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/api/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  mysql:
+    image: ${PANDA_MYSQL_IMAGE}
+    container_name: panda-mysql
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    environment:
+      MYSQL_DATABASE: ${DB_NAME:-panda_detection}
+      MYSQL_USER: ${DB_USER:-panda}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-panda123}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-panda_root_2026}
+    ports:
+      - "${PANDA_DB_HOST_PORT:-3306}:3306"
+    volumes:
+      - panda_mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
+volumes:
+  panda_mysql_data:
+  panda_frontend_node_modules:
+  panda_backend_uploads:
+  panda_backend_results:

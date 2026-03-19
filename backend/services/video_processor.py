@@ -203,6 +203,7 @@ def process_video_task(
         annotate_frame,
         build_status_text,
         parse_yolo_detections,
+        predict_with_fallback,
         select_primary_detection,
     )
     from services.feeding_tracker import FeedingTracker
@@ -315,14 +316,17 @@ def process_video_task(
                 break
 
             # YOLO inference
-            results = model.predict(
-                source=frame,
-                imgsz=YOLO_IMGSZ,
+            results, active_device = predict_with_fallback(
+                model,
+                frame,
+                device=yolo_device,
                 conf=YOLO_CONF,
                 iou=YOLO_IOU,
-                device=yolo_device,
-                verbose=False,
+                imgsz=YOLO_IMGSZ,
             )
+            if active_device != yolo_device:
+                print(f"⚠️ Task {task_id} 切换推理设备: {yolo_device} -> {active_device}")
+                yolo_device = active_device
             result = results[0]
 
             # Parse detections and keep only the highest-confidence box

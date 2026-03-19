@@ -1,0 +1,7 @@
+services:
+  app:
+    image: ${PANDA_RUNTIME_GPU_IMAGE}
+    environment:
+      PANDA_RUNTIME_MODE: gpu
+      YOLO_DEVICE: ${YOLO_DEVICE:-auto}
+    gpus: all

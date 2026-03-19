@@ -5,7 +5,7 @@ System maintenance router.
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from services.system_service import initialize_system
+from services.system_service import get_runtime_info, initialize_system
 from utils.auth import verify_token
 
 router = APIRouter()
@@ -21,6 +21,11 @@ class ResetSystemResponse(BaseModel):
     inventory_seeded: int
     uploads_removed: int
     results_removed: int
+
+
+@router.get("/runtime")
+async def get_system_runtime(_: str = Depends(verify_token)):
+    return get_runtime_info()
 
 
 @router.post("/reset", response_model=ResetSystemResponse)

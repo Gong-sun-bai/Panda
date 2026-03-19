@@ -1,4 +1,4 @@
-path: /home/bai/demo/Panda/yolo_dataset
+path: .
 
 train: train/images
 val: val/images

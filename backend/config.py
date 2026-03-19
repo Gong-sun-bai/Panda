@@ -8,8 +8,18 @@ from pathlib import Path
 # ── 路径 ──────────────────────────────────────────────────────────────────────
 PROJECT_ROOT = Path(__file__).resolve().parent.parent  # Panda/
 BACKEND_ROOT = Path(__file__).resolve().parent  # Panda/backend/
-UPLOAD_DIR = BACKEND_ROOT / "uploads"
-RESULT_DIR = BACKEND_ROOT / "results"
+FRONTEND_ROOT = PROJECT_ROOT / "frontend"
+
+UPLOAD_DIR = Path(os.getenv("PANDA_UPLOAD_DIR", str(BACKEND_ROOT / "uploads")))
+RESULT_DIR = Path(os.getenv("PANDA_RESULT_DIR", str(BACKEND_ROOT / "results")))
+ASSET_VIDEO_DIR = Path(
+    os.getenv("PANDA_ASSET_VIDEO_DIR", str(PROJECT_ROOT / "video"))
+)
+ASSET_RUNS_DIR = Path(os.getenv("PANDA_ASSET_RUNS_DIR", str(PROJECT_ROOT / "runs")))
+FRONTEND_DIST_DIR = Path(
+    os.getenv("PANDA_FRONTEND_DIST_DIR", str(FRONTEND_ROOT / "dist"))
+)
+FRONTEND_INDEX_FILE = FRONTEND_DIST_DIR / "index.html"
 
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 RESULT_DIR.mkdir(parents=True, exist_ok=True)
@@ -24,11 +34,23 @@ DB_NAME = os.getenv("DB_NAME", "panda_detection")
 DATABASE_URL = f"mysql+pymysql://{DB_USER}:{DB_PASSWORD}@{DB_HOST}:{DB_PORT}/{DB_NAME}?charset=utf8mb4"
 
 # ── YOLO 模型 ─────────────────────────────────────────────────────────────────
-DEFAULT_MODEL_PATH = str(PROJECT_ROOT / "runs" / "yolo26n_exp" / "weights" / "best.pt")
+DEFAULT_MODEL_PATH = os.getenv(
+    "PANDA_DEFAULT_MODEL_PATH",
+    str(ASSET_RUNS_DIR / "yolo26n_exp" / "weights" / "best.pt"),
+)
 YOLO_CONF = 0.25
 YOLO_IOU = 0.7
 YOLO_IMGSZ = 640
 YOLO_DEVICE = os.getenv("YOLO_DEVICE", "auto")
+ALLOW_CPU_FALLBACK = os.getenv("ALLOW_CPU_FALLBACK", "1").lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+REQUIRE_GPU = os.getenv("REQUIRE_GPU", "0").lower() in {"1", "true", "yes", "on"}
+PANDA_RUNTIME_MODE = os.getenv("PANDA_RUNTIME_MODE", "local")
+APP_VERSION = os.getenv("APP_VERSION", "0.3.0")
 
 # ── 进食追踪 ──────────────────────────────────────────────────────────────────
 FEEDING_HISTORY_SECONDS = 5.0  # 滑窗长度：用最近 5 秒稳定当前进食状态，默认5秒
