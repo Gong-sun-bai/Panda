@@ -3,9 +3,11 @@ Panda Detection System - FastAPI Main Entry
 """
 
 import sys
+import traceback
+import multiprocessing as mp
 from pathlib import Path
 from contextlib import asynccontextmanager
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import CancelledError, Future, ProcessPoolExecutor
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -22,11 +24,27 @@ from config import (
     MAX_VIDEO_WORKERS,
     RESULT_DIR,
     UPLOAD_DIR,
+    VIDEO_PROCESS_START_METHOD,
+    DATABASE_URL,
 )
 from database import init_db
 from routers import auth, monitor, video, analysis, feed_supply, alerts, system
 from services.realtime_monitor_service import monitor_manager
 from services.system_service import get_health_status
+from services.video_processor import mark_task_failed, reconcile_incomplete_tasks
+
+
+def handle_video_task_future(task_id: int, future: Future, future_registry: dict):
+    future_registry.pop(task_id, None)
+    try:
+        future.result()
+    except CancelledError:
+        print(f"⚠️ Video task {task_id} was cancelled before completion")
+        mark_task_failed(task_id, DATABASE_URL, "视频处理任务已取消")
+    except Exception as exc:
+        print(f"❌ Video task {task_id} crashed before completion: {exc}")
+        traceback.print_exc()
+        mark_task_failed(task_id, DATABASE_URL, f"后台视频任务异常: {exc}")
 
 
 @asynccontextmanager
@@ -36,16 +54,34 @@ async def lifespan(app: FastAPI):
     print("🐼 Panda Detection System starting...")
     init_db()
     print("✅ Database tables ready")
+    reconcile_incomplete_tasks(DATABASE_URL)
+    print("✅ Reconciled incomplete video tasks")
 
     # Process pool for video tasks
-    app.state.process_pool = ProcessPoolExecutor(max_workers=MAX_VIDEO_WORKERS)
-    print(f"✅ ProcessPool ready (max_workers={MAX_VIDEO_WORKERS})")
+    mp_context = mp.get_context(VIDEO_PROCESS_START_METHOD)
+    app.state.process_pool = ProcessPoolExecutor(
+        max_workers=MAX_VIDEO_WORKERS,
+        mp_context=mp_context,
+    )
+    app.state.video_task_futures = {}
+    app.state.video_task_future_handler = (
+        lambda task_id, future: handle_video_task_future(
+            task_id, future, app.state.video_task_futures
+        )
+    )
+    print(
+        "✅ ProcessPool ready "
+        f"(max_workers={MAX_VIDEO_WORKERS}, start_method={VIDEO_PROCESS_START_METHOD})"
+    )
 
     yield
 
     # ── Shutdown ──
     monitor_manager.shutdown()
-    app.state.process_pool.shutdown(wait=False)
+    for future in app.state.video_task_futures.values():
+        future.cancel()
+    app.state.video_task_futures.clear()
+    app.state.process_pool.shutdown(wait=False, cancel_futures=True)
     print("🐼 Panda Detection System stopped.")
 
 

@@ -13,13 +13,13 @@ Usage:
     sudo modprobe v4l2loopback video_nr=1 card_label='Panda Virtual Camera'
 
     # 单视频循环
-    conda run -n yolo python scripts/fake_usb_camera.py ./video/bamboo_day.mp4
+    python3 scripts/fake_usb_camera.py ./video/bamboo_day.mp4
 
     # 文件夹顺序轮播
-    conda run -n yolo python scripts/fake_usb_camera.py ./video --playlist-mode sequential
+    python3 scripts/fake_usb_camera.py ./video --playlist-mode sequential
 
     # 文件夹随机轮播，给部分视频指定更高概率
-    conda run -n yolo python scripts/fake_usb_camera.py ./video --playlist-mode random \
+    python3 scripts/fake_usb_camera.py ./video --playlist-mode random \
       --weights "sit1.mp4=30,sit2.mp4=30,sit3.mp4=30" 
 """
 
@@ -209,8 +209,10 @@ def ensure_runtime(source_path: Path, device_path: Path):
         import cv2  # noqa: F401
     except ModuleNotFoundError as exc:
         raise RuntimeError(
-            "当前 Python 环境缺少 cv2，请使用 yolo 环境运行：\n"
-            "conda run -n yolo python scripts/fake_usb_camera.py <输入源路径>"
+            "当前 Python 环境缺少 cv2，请先安装：\n"
+            "python3 -m pip install --user opencv-python\n"
+            "然后重新执行：\n"
+            "python3 scripts/fake_usb_camera.py <输入源路径>"
         ) from exc
 
     try:
@@ -218,7 +220,7 @@ def ensure_runtime(source_path: Path, device_path: Path):
     except ModuleNotFoundError as exc:
         raise RuntimeError(
             "当前 Python 环境缺少 pyvirtualcam，请先安装：\n"
-            "conda run -n yolo pip install pyvirtualcam"
+            "python3 -m pip install --user pyvirtualcam"
         ) from exc
 
 

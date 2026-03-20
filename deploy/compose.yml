@@ -3,7 +3,6 @@ services:
     image: ${PANDA_RUNTIME_IMAGE}
     container_name: panda-app
     restart: unless-stopped
-    init: true
     working_dir: /workspace/Panda
     depends_on:
       mysql:
@@ -23,11 +22,13 @@ services:
       PANDA_BUILD_FRONTEND_ON_START: ${PANDA_BUILD_FRONTEND_ON_START:-1}
       PANDA_FORCE_FRONTEND_BUILD: ${PANDA_FORCE_FRONTEND_BUILD:-0}
       PANDA_NPM_REGISTRY: ${PANDA_NPM_REGISTRY:-https://registry.npmmirror.com}
+      PANDA_VIDEO_MP_START_METHOD: ${PANDA_VIDEO_MP_START_METHOD:-spawn}
       PANDA_ASSET_VIDEO_DIR: /opt/panda-assets/video
       PANDA_ASSET_RUNS_DIR: /opt/panda-assets/runs
       PANDA_DEFAULT_MODEL_PATH: /opt/panda-assets/runs/yolo26n_exp/weights/best.pt
+      YOLO_CONFIG_DIR: /tmp
     ports:
-      - "${PANDA_APP_PORT:-8000}:8000"
+      - "${PANDA_APP_PORT:-18000}:8000"
     volumes:
       - ..:/workspace/Panda
       - panda_frontend_node_modules:/workspace/Panda/frontend/node_modules
@@ -53,7 +54,7 @@ services:
       MYSQL_PASSWORD: ${DB_PASSWORD:-panda123}
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-panda_root_2026}
     ports:
-      - "${PANDA_DB_HOST_PORT:-3306}:3306"
+      - "${PANDA_DB_HOST_PORT:-13306}:3306"
     volumes:
       - panda_mysql_data:/var/lib/mysql
     healthcheck:

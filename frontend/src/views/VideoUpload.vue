@@ -378,6 +378,10 @@ async function pollProcessingTasks() {
         tasks.value[index].status = res.data.status
         tasks.value[index].processed_frames = res.data.processed_frames
         tasks.value[index].total_frames = res.data.total_frames
+        tasks.value[index].error_message = res.data.error_message
+        if (res.data.status === 'failed' && res.data.error_message) {
+          ElMessage.error(`任务失败: ${res.data.error_message}`)
+        }
       }
     } catch {
       // ignore polling errors

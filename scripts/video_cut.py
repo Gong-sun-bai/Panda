@@ -29,8 +29,8 @@ VIDEO_WRITER_FORMATS = [
 
 DEFAULT_VIDEO_CONFIGS = [
     {"path": "/home/troy/workspace/Panda/video/bamboo_day.mp4", "start": 15, "duration": 20},
-    {"path": "/home/troy/workspace/Panda/video/shoot_day_out.mp4", "start": 0, "duration": 20},
     {"path": "/home/troy/workspace/Panda/video/carot_day_out.mp4", "start": 0, "duration": 20},
+    {"path": "/home/troy/workspace/Panda/video/shoot_day_out.mp4", "start": 0, "duration": 20},
     {"path": "/home/troy/workspace/Panda/video/leaves_day_out2.mp4", "start": 30, "duration": 20},
     {"path": "/home/troy/workspace/Panda/video/bamboo_night.mp4", "start": 35, "duration": 20},
     {"path": "/home/troy/workspace/Panda/video/leaves_night2.mp4", "start": 10, "duration": 20},
@@ -50,7 +50,7 @@ def parse_args():
     )
     parser.add_argument(
         "--output",
-        default="all_food_cut.mp4",
+        default="all_food_cut1.mp4",
         help="输出视频路径，默认 all_food_cut.mp4",
     )
     parser.add_argument(

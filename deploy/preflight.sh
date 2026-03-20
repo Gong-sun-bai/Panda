@@ -33,7 +33,30 @@ check_port() {
   local port="$1"
   if command -v lsof >/dev/null 2>&1 && lsof -iTCP:"$port" -sTCP:LISTEN -n -P >/dev/null 2>&1; then
     warn "端口 $port 已被占用，后续 compose up 可能失败"
+  elif command -v ss >/dev/null 2>&1 && ss -ltnH | awk '{print $4}' | grep -Eq "[:.]$port$"; then
+    warn "端口 $port 已被占用，后续 compose up 可能失败"
   fi
+}
+
+read_env_value() {
+  local key="$1"
+  local default_value="$2"
+  local file line value
+
+  for file in "$ENV_FILE" "$SCRIPT_DIR/.env.example"; do
+    if [[ -f "$file" ]]; then
+      line="$(grep -E "^${key}=" "$file" | tail -n 1 || true)"
+      if [[ -n "$line" ]]; then
+        value="${line#*=}"
+        value="${value%\"}"
+        value="${value#\"}"
+        printf '%s' "$value"
+        return 0
+      fi
+    fi
+  done
+
+  printf '%s' "$default_value"
 }
 
 info "开始宿主机自检"
@@ -64,8 +87,11 @@ else
   info "宿主机架构: $ARCH"
 fi
 
-check_port 8000
-check_port 3306
+APP_PORT="$(read_env_value PANDA_APP_PORT 18000)"
+DB_HOST_PORT="$(read_env_value PANDA_DB_HOST_PORT 13306)"
+info "将检查宿主机端口: app=$APP_PORT, mysql=$DB_HOST_PORT"
+check_port "$APP_PORT"
+check_port "$DB_HOST_PORT"
 
 if command -v nvidia-smi >/dev/null 2>&1; then
   info "检测到 nvidia-smi，可尝试使用 GPU compose 覆盖文件"

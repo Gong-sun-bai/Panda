@@ -167,6 +167,8 @@ function handleSourceTypeChange() {
 function startMonitor(options = {}) {
   const { silent = false, reconnecting = false } = options
   const source = sourceType.value === 'file' ? videoPath.value : String(cameraId.value)
+  let announcedReady = false
+  let announcedError = false
   if (!source) {
     ElMessage.warning('请输入视频源')
     return
@@ -177,36 +179,46 @@ function startMonitor(options = {}) {
   const wsUrl = `${wsProtocol}//${wsHost}/api/monitor/ws?source=${encodeURIComponent(source)}`
   ws = new WebSocket(wsUrl)
 
+  const successMessage = reconnecting
+    ? `已重新连接后台摄像头 ${source} 检测画面`
+    : sourceType.value === 'camera'
+      ? '已连接到后台摄像头检测'
+      : '已连接到检测服务'
+
+  const announceReady = () => {
+    if (announcedReady) return
+    announcedReady = true
+    if (!silent) {
+      ElMessage.success(successMessage)
+    }
+  }
+
   ws.onopen = () => {
     isConnected.value = true
-    if (!silent) {
-      ElMessage.success(
-        reconnecting
-          ? `已重新连接后台摄像头 ${source} 检测画面`
-          : sourceType.value === 'camera'
-            ? '已连接到后台摄像头检测'
-            : '已连接到检测服务'
-      )
-    }
   }
 
   ws.onmessage = (event) => {
     try {
       const data = JSON.parse(event.data)
       if (data.type === 'frame') {
+        announceReady()
         currentFrame.value = data.image
         currentFps.value = data.fps
         frameIndex.value = data.frame_index
         detections.value = data.detections || []
         Object.assign(feedingStatus, data.feeding_status || {})
       } else if (data.type === 'info') {
+        announceReady()
         Object.assign(videoInfo, data)
       } else if (data.type === 'ended') {
         ElMessage.info(data.message || '视频播放结束')
         if (data.feeding_summary) Object.assign(feedingStatus, data.feeding_summary)
         cleanup()
       } else if (data.type === 'error') {
-        ElMessage.error(data.message)
+        if (!announcedError) {
+          announcedError = true
+          ElMessage.error(data.message)
+        }
         cleanup()
       }
     } catch { /* ignore parse errors */ }
@@ -214,7 +226,10 @@ function startMonitor(options = {}) {
 
   ws.onclose = () => { cleanup() }
   ws.onerror = () => {
-    ElMessage.error('WebSocket 连接异常')
+    if (!announcedError) {
+      announcedError = true
+      ElMessage.error('WebSocket 连接异常')
+    }
     cleanup()
   }
 }

@@ -4,6 +4,7 @@ Video router — upload, task management, progress tracking.
 
 import os
 import shutil
+from functools import partial
 from datetime import date, time, datetime
 from typing import Optional, List
 
@@ -27,6 +28,7 @@ from services.video_processor import (
     build_result_video_url,
     ensure_browser_playable_result,
     get_result_video_mime_type,
+    mark_task_failed,
     process_video_task,
 )
 
@@ -62,6 +64,7 @@ class TaskStatusOut(BaseModel):
     progress: int
     processed_frames: int
     total_frames: Optional[int]
+    error_message: Optional[str] = None
 
 
 class TaskFoodSummaryItem(BaseModel):
@@ -198,15 +201,25 @@ async def upload_video(
 
     # Submit to process pool
     pool = request.app.state.process_pool
-    pool.submit(
-        process_video_task,
-        task.id,
-        str(file_path),
-        DEFAULT_MODEL_PATH,
-        DATABASE_URL,
-        str(RESULT_DIR),
-        target_date,
-        time_range_start,
+    futures = request.app.state.video_task_futures
+    try:
+        future = pool.submit(
+            process_video_task,
+            task.id,
+            str(file_path),
+            DEFAULT_MODEL_PATH,
+            DATABASE_URL,
+            str(RESULT_DIR),
+            target_date,
+            time_range_start,
+        )
+    except Exception as exc:
+        mark_task_failed(task.id, DATABASE_URL, f"提交视频处理任务失败: {exc}")
+        raise HTTPException(500, f"提交视频处理任务失败: {exc}") from exc
+
+    futures[task.id] = future
+    future.add_done_callback(
+        partial(request.app.state.video_task_future_handler, task.id)
     )
 
     return serialize_task(task)
@@ -251,6 +264,7 @@ async def get_task_status(task_id: int, db: Session = Depends(get_db)):
         progress=task.progress,
         processed_frames=task.processed_frames or 0,
         total_frames=task.total_frames,
+        error_message=task.error_message,
     )
 
 

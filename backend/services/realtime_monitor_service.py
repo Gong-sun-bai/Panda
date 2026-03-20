@@ -10,6 +10,7 @@ import base64
 import threading
 import time
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Dict, Optional
 
 import cv2
@@ -26,6 +27,7 @@ class CameraMonitorWorker:
     def __init__(self, source: str):
         self.source = source
         self.camera_id = int(source)
+        self.camera_open_target = source
         self.stop_event = threading.Event()
         self.ready_event = threading.Event()
         self.lock = threading.Lock()
@@ -71,6 +73,7 @@ class CameraMonitorWorker:
             "total_frames": self.total_frames,
             "is_live": self.is_live,
             "source": self.source,
+            "open_target": self.camera_open_target,
         }
 
     def get_snapshot(self) -> Optional[dict]:
@@ -85,8 +88,8 @@ class CameraMonitorWorker:
         last_loop_time = time.monotonic()
 
         try:
-            cap = cv2.VideoCapture(self.camera_id)
-            if not cap.isOpened():
+            cap = self._open_camera_capture()
+            if cap is None or not cap.isOpened():
                 self.last_error = f"无法打开摄像头: {self.camera_id}"
                 return
 
@@ -170,6 +173,28 @@ class CameraMonitorWorker:
             self._flush_detection_batch_if_needed(force=True)
             if cap is not None:
                 cap.release()
+
+    def _camera_candidates(self):
+        candidates = []
+        video_device = Path(f"/dev/video{self.camera_id}")
+        if video_device.exists():
+            candidates.append((str(video_device), str(video_device)))
+        candidates.append((self.camera_id, str(self.camera_id)))
+        return candidates
+
+    def _open_camera_capture(self):
+        attempted = []
+        for target, label in self._camera_candidates():
+            attempted.append(label)
+            cap = cv2.VideoCapture(target)
+            if cap.isOpened():
+                self.camera_open_target = label
+                self.last_error = None
+                return cap
+            cap.release()
+
+        self.last_error = f"无法打开摄像头 {self.camera_id}，已尝试: {', '.join(attempted)}"
+        return None
 
     def _buffer_detection(self, detection: dict, frame_time: datetime):
         frame_duration = round(1.0 / self.video_fps, 4)

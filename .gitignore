@@ -60,6 +60,7 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
+deploy/.compose.camera.generated.yml
 
 # Backend caches / test artifacts
 backend/.pytest_cache/

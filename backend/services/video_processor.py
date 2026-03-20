@@ -7,6 +7,7 @@ and writes progress/results to the database directly.
 
 import sys
 import time
+import traceback
 from pathlib import Path
 from datetime import datetime, timedelta
 from typing import Optional
@@ -163,6 +164,42 @@ def ensure_browser_playable_result(video_path: Optional[str]) -> Optional[str]:
     return transcode_result_to_webm(video_path)
 
 
+def mark_task_failed(task_id: int, db_url: str, message: str):
+    from sqlalchemy import create_engine, text
+
+    engine = create_engine(db_url)
+    try:
+        with engine.connect() as conn:
+            conn.execute(
+                text(
+                    "UPDATE video_tasks SET status='failed', error_message=:msg, "
+                    "finished_at=NOW() WHERE id=:id"
+                ),
+                {"msg": message[:2000], "id": task_id},
+            )
+            conn.commit()
+    finally:
+        engine.dispose()
+
+
+def reconcile_incomplete_tasks(db_url: str):
+    from sqlalchemy import create_engine, text
+
+    engine = create_engine(db_url)
+    try:
+        with engine.connect() as conn:
+            conn.execute(
+                text(
+                    "UPDATE video_tasks SET status='failed', "
+                    "error_message='服务重启导致任务中断，请重新提交', finished_at=NOW() "
+                    "WHERE status IN ('pending', 'processing')"
+                )
+            )
+            conn.commit()
+    finally:
+        engine.dispose()
+
+
 def resolve_yolo_device(preferred: str) -> str:
     """Prefer CUDA when available, otherwise fall back to CPU."""
     try:
@@ -224,15 +261,7 @@ def process_video_task(
             conn.commit()
 
     def update_error(msg):
-        with engine.connect() as conn:
-            conn.execute(
-                text(
-                    "UPDATE video_tasks SET status='failed', error_message=:msg, "
-                    "finished_at=NOW() WHERE id=:id"
-                ),
-                {"msg": msg, "id": task_id},
-            )
-            conn.commit()
+        mark_task_failed(task_id, db_url, msg)
 
     def flush_detection_batch(rows):
         if not rows:
@@ -429,5 +458,8 @@ def process_video_task(
         )
 
     except Exception as e:
+        traceback.print_exc()
         update_error(str(e))
         raise
+    finally:
+        engine.dispose()

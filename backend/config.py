@@ -53,12 +53,12 @@ PANDA_RUNTIME_MODE = os.getenv("PANDA_RUNTIME_MODE", "local")
 APP_VERSION = os.getenv("APP_VERSION", "0.3.0")
 
 # ── 进食追踪 ──────────────────────────────────────────────────────────────────
-FEEDING_HISTORY_SECONDS = 5.0  # 滑窗长度：用最近 5 秒稳定当前进食状态，默认5秒
+FEEDING_HISTORY_SECONDS = 3.0  # 滑窗长度：用最近 3 秒稳定当前进食状态，默认5秒
 FEEDING_START_SECONDS = 0.5  # 至少累计 0.5 秒观测后才允许进入稳定进食，默认2秒
-FEEDING_START_RATIO = 0.5  # 滑窗内同一食物占比达到 50% → 开始进食，默认0.6
-FEEDING_SWITCH_RATIO = 0.85  # 滑窗内另一食物占比达到 85% → 切换食物
+FEEDING_START_RATIO = 0.3  # 滑窗内同一食物占比达到 50% → 开始进食，默认0.6
+FEEDING_SWITCH_RATIO = 0.60  # 滑窗内另一食物占比达到 60% → 切换食物,默认85%
 FEEDING_STOP_RATIO = 0.9  # 滑窗内无检测占比达到 90% → 结束进食
-FEEDING_MIN_DETECTED_RATIO = 0.10  # 滑窗内至少 10% 帧检测到目标才允许开始进食，默认0.25
+FEEDING_MIN_DETECTED_RATIO = 0.05  # 滑窗内至少 10% 帧检测到目标才允许开始进食，默认0.25
 FEEDING_MIN_DURATION = 0.5  # 低于 0.5 秒的进食记录丢弃，默认5秒
 
 # ── WebSocket 实时检测 ────────────────────────────────────────────────────────
@@ -67,6 +67,7 @@ WS_JPEG_QUALITY = 70  # JPEG 编码质量
 
 # ── 视频处理 ──────────────────────────────────────────────────────────────────
 MAX_VIDEO_WORKERS = 2  # ProcessPoolExecutor 最大工作进程
+VIDEO_PROCESS_START_METHOD = os.getenv("PANDA_VIDEO_MP_START_METHOD", "spawn")
 
 # ── 预警阈值 ──────────────────────────────────────────────────────────────────
 ALERT_NO_EATING_HOURS = 6  # 预留：连续未进食超过 6 小时

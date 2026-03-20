@@ -18,6 +18,31 @@ function Fail($Message) {
   $script:HasError = $true
 }
 
+function Read-EnvValue($Key, $DefaultValue) {
+  $Candidates = @($EnvFile, (Join-Path $ScriptDir ".env.example"))
+  foreach ($File in $Candidates) {
+    if (Test-Path $File) {
+      $Pattern = "^{0}=" -f [regex]::Escape($Key)
+      $Line = Get-Content $File | Where-Object { $_ -match $Pattern } | Select-Object -Last 1
+      if ($Line) {
+        return $Line.Substring($Line.IndexOf('=') + 1).Trim('"')
+      }
+    }
+  }
+  return $DefaultValue
+}
+
+function Check-Port($Port) {
+  try {
+    $Listeners = Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction Stop
+    if ($Listeners) {
+      Warn "端口 $Port 已被占用，后续 compose up 可能失败"
+    }
+  } catch {
+    # 某些宿主机可能没有 Get-NetTCPConnection 或端口未被占用，这里静默跳过
+  }
+}
+
 Info "开始宿主机自检"
 
 if (Get-Command docker -ErrorAction SilentlyContinue) {
@@ -44,6 +69,12 @@ if (Test-Path $EnvFile) {
 } else {
   Warn "未检测到 deploy/.env，正式启动前需要从 deploy/.env.example 复制一份"
 }
+
+$AppPort = Read-EnvValue "PANDA_APP_PORT" "18000"
+$DbHostPort = Read-EnvValue "PANDA_DB_HOST_PORT" "13306"
+Info "将检查宿主机端口: app=$AppPort, mysql=$DbHostPort"
+Check-Port $AppPort
+Check-Port $DbHostPort
 
 if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
   Info "检测到 nvidia-smi，可尝试使用 GPU compose 覆盖文件"
