@@ -15,6 +15,24 @@
 7. 开始完善预警系统功能，在本地写一个文档记录在哪里修改预警系统阈值设置
 8. 撰写一个独立的py代码，用于生成虚假的USB视频信号，摄像头编号是1，用于测试系统的实时监控画面。该代码输入一个视频路径，后面会一直进行循环，运行后在系统的实时监控画面就可以检测到这个信号；代码停止信号就消失
 
+推送命令
+
+```
+$ docker login --username=aliyun9028173777 crpi-c5hu64is1vl52z9l.cn-shenzhen.personal.cr.aliyuncs.com
+$ docker tag [ImageId] crpi-c5hu64is1vl52z9l.cn-shenzhen.personal.cr.aliyuncs.com/person_lwb/panda_system:[镜像版本号]
+$ docker push crpi-c5hu64is1vl52z9l.cn-shenzhen.personal.cr.aliyuncs.com/person_lwb/panda_system:[镜像版本号]
+```
+
+目前已经在ACR创建了以下两个仓库，请继续构建镜像和修改仓库对应代码，构建完本地镜像后给出推送镜像的具体命令，本地如果没有docker环境等需要sudo权限的记得先让我安装完所有前置条件
+
+```
+crpi-c5hu64is1vl52z9l.cn-shenzhen.personal.cr.aliyuncs.com/person_lwb/panda-mysql:[镜像版本号]
+```
+
+```
+crpi-c5hu64is1vl52z9l.cn-shenzhen.personal.cr.aliyuncs.com/person_lwb/panda-runtime:[镜像版本号]
+```
+
 ### 修改提示词
 
 进入/home/troy/workspace/Panda项目，详细阅读该项目框架和环境配置。目前项目即将进入v0.3.0版本，镜像环境导出阶段，目地是使得该项目再其他电脑上能快速复现，无需再次搭建环境。先进入讨论阶段，不要修改或进行其他操作，等讨论出一个可行的方案再执行。

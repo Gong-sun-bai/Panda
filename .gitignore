@@ -16,6 +16,7 @@ backend/venv/
 
 # Experiment outputs / tracking
 runs/
+runs_1/
 wandb/
 mlruns/
 lightning_logs/
